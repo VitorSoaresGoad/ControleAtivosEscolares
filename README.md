@@ -6,9 +6,9 @@ Sistema Mobile para Gestão de Equipamentos Escolares (SGEE). O app substitui o 
 
 O link abaixo abre a build Android mais recente. Abra-o no celular Android, baixe o APK e confirme a instalação. Se o Android solicitar, permita a instalação de aplicativos pela origem usada para abrir o arquivo.
 
-**Build preview atual — versão 1.0.0, `versionCode` 2:**
+**Build preview atual — versão 1.0.0, `versionCode` 3:**
 
-[Abrir build e instalar o SGEE Mobile](https://expo.dev/accounts/vitorgoad/projects/gestao-equipamentos/builds/dd91159b-f056-469b-98ac-3e085045da14)
+[Abrir build e instalar o SGEE Mobile](https://expo.dev/accounts/vitorgoad/projects/gestao-equipamentos/builds/33ef185f-ebc7-4d94-ba08-6054b4c4d922)
 
 Essa é uma build interna de teste distribuída pelo EAS. O login Microsoft exige conexão com a internet e uma conta cadastrada na lista autorizada do Firestore.
 
