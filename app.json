@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.vitorgoad.sgee",
-      "versionCode": 2,
+      "versionCode": 3,
       "googleServicesFile": "./google-services.json",
       "icon": "./assets/icon.png",
       "adaptiveIcon": {

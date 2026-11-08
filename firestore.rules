@@ -1,69 +1,281 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
-    function authorized() {
-      return signedIn() && exists(/databases/$(database)/documents/usuarios_autorizados/$(request.auth.uid));
+    function microsoftSignedIn() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.firebase.sign_in_provider == 'microsoft.com';
     }
+
+    function signedInEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function authorizationDocument() {
+      return get(/databases/$(database)/documents/usuarios_autorizados/$(request.auth.uid));
+    }
+
+    function authorized() {
+      return microsoftSignedIn()
+        && authorizationDocument() != null
+        && authorizationDocument().data.email is string
+        && authorizationDocument().data.email.lower() == signedInEmail()
+        && authorizationDocument().data.perfil in ['admin', 'professor'];
+    }
+
     function admin() {
-      return authorized() && get(/databases/$(database)/documents/usuarios_autorizados/$(request.auth.uid)).data.perfil == 'admin';
+      return authorized() && authorizationDocument().data.perfil == 'admin';
+    }
+
+    function historyPath(recordId) {
+      return /databases/$(database)/documents/historico/$(recordId);
+    }
+
+    function validAuthorizedUserDocument(uid) {
+      return request.resource.data.keys().hasAll(['email', 'nome', 'perfil'])
+        && request.resource.data.keys().hasOnly(['email', 'nome', 'perfil'])
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && request.resource.data.email == request.resource.data.email.lower()
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() > 0
+        && request.resource.data.nome.size() <= 120
+        && request.resource.data.perfil in ['admin', 'professor']
+        && (uid != request.auth.uid || request.resource.data.perfil == 'admin');
+    }
+
+    function teacherCheckout(equipmentId) {
+      let recordId = request.resource.data.id_historico_atual;
+      return resource.data.status == 'disponível'
+        && request.resource.data.status == 'em_uso'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'aluno_atual', 'hora_retirada', 'id_historico_atual',
+          'email_professor_atual', 'nome_professor_atual', 'atualizado_em'
+        ])
+        && request.resource.data.aluno_atual is string
+        && request.resource.data.aluno_atual.size() > 0
+        && request.resource.data.aluno_atual.size() <= 160
+        && recordId is string
+        && recordId.size() > 0
+        && request.resource.data.hora_retirada == request.time
+        && request.resource.data.atualizado_em == request.time
+        && request.resource.data.email_professor_atual == signedInEmail()
+        && request.resource.data.nome_professor_atual is string
+        && existsAfter(historyPath(recordId))
+        && getAfter(historyPath(recordId)).data.id_registro == recordId
+        && getAfter(historyPath(recordId)).data.id_equipamento == /databases/$(database)/documents/equipamentos/$(equipmentId)
+        && getAfter(historyPath(recordId)).data.email_professor == signedInEmail()
+        && getAfter(historyPath(recordId)).data.nome_aluno == request.resource.data.aluno_atual
+        && getAfter(historyPath(recordId)).data.data_hora_retirada == request.time
+        && getAfter(historyPath(recordId)).data.data_hora_devolucao == null;
+    }
+
+    function teacherCorrectsStudent(equipmentId) {
+      let recordId = resource.data.id_historico_atual;
+      return resource.data.status == 'em_uso'
+        && request.resource.data.status == 'em_uso'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['aluno_atual', 'atualizado_em'])
+        && resource.data.email_professor_atual == signedInEmail()
+        && recordId is string
+        && request.resource.data.aluno_atual is string
+        && request.resource.data.aluno_atual.size() > 0
+        && request.resource.data.aluno_atual.size() <= 160
+        && request.resource.data.atualizado_em == request.time
+        && existsAfter(historyPath(recordId))
+        && getAfter(historyPath(recordId)).data.id_equipamento == /databases/$(database)/documents/equipamentos/$(equipmentId)
+        && getAfter(historyPath(recordId)).data.email_professor == signedInEmail()
+        && getAfter(historyPath(recordId)).data.nome_aluno == request.resource.data.aluno_atual
+        && getAfter(historyPath(recordId)).data.data_hora_devolucao == null;
+    }
+
+    function teacherReturnsEquipment(equipmentId) {
+      let recordId = resource.data.id_historico_atual;
+      return resource.data.status == 'em_uso'
+        && request.resource.data.status == 'disponível'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'aluno_atual', 'hora_retirada', 'id_historico_atual',
+          'email_professor_atual', 'nome_professor_atual', 'atualizado_em',
+          'ultima_ocorrencia', 'ultima_ocorrencia_em', 'ultima_ocorrencia_email',
+          'ultima_ocorrencia_historico_id'
+        ])
+        && resource.data.email_professor_atual == signedInEmail()
+        && recordId is string
+        && request.resource.data.aluno_atual == ''
+        && request.resource.data.hora_retirada == null
+        && request.resource.data.id_historico_atual == null
+        && request.resource.data.email_professor_atual == null
+        && request.resource.data.nome_professor_atual == null
+        && request.resource.data.atualizado_em == request.time
+        && request.resource.data.ultima_ocorrencia is string
+        && request.resource.data.ultima_ocorrencia_em == request.time
+        && request.resource.data.ultima_ocorrencia_email == signedInEmail()
+        && existsAfter(historyPath(recordId))
+        && getAfter(historyPath(recordId)).data.id_equipamento == /databases/$(database)/documents/equipamentos/$(equipmentId)
+        && getAfter(historyPath(recordId)).data.email_professor == signedInEmail()
+        && getAfter(historyPath(recordId)).data.data_hora_devolucao == request.time
+        && ((request.resource.data.ultima_ocorrencia_historico_id == recordId
+              && getAfter(historyPath(recordId)).data.ocorrencia_criada_por == signedInEmail())
+          || (request.resource.data.ultima_ocorrencia_historico_id == null
+              && request.resource.data.ultima_ocorrencia == ''));
+    }
+
+    function teacherEditsLatestOccurrence() {
+      let recordId = resource.data.ultima_ocorrencia_historico_id;
+      return recordId is string
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'ultima_ocorrencia', 'ultima_ocorrencia_editada_em', 'ultima_ocorrencia_editada_por'
+        ])
+        && request.resource.data.ultima_ocorrencia is string
+        && request.resource.data.ultima_ocorrencia_editada_em == request.time
+        && request.resource.data.ultima_ocorrencia_editada_por == signedInEmail()
+        && existsAfter(historyPath(recordId))
+        && getAfter(historyPath(recordId)).data.id_equipamento == /databases/$(database)/documents/equipamentos/$(resource.id)
+        && getAfter(historyPath(recordId)).data.ocorrencia == request.resource.data.ultima_ocorrencia
+        && getAfter(historyPath(recordId)).data.ocorrencia_editada_em == request.time
+        && getAfter(historyPath(recordId)).data.ocorrencia_editada_por == signedInEmail();
+    }
+
+    function teacherReturnsHistory(recordId) {
+      let equipment = resource.data.id_equipamento;
+      return resource.data.data_hora_devolucao == null
+        && resource.data.email_professor == signedInEmail()
+        && request.resource.data.data_hora_devolucao == request.time
+        && request.resource.data.ocorrencia is string
+        && request.resource.data.ocorrencia.size() <= 5000
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'data_hora_devolucao', 'ocorrencia', 'ocorrencia_criada_por', 'ocorrencia_criada_por_nome'
+        ])
+        && equipment is path
+        && getAfter(equipment) != null
+        && getAfter(equipment).data.status == 'disponível'
+        && getAfter(equipment).data.id_historico_atual == null
+        && getAfter(equipment).data.aluno_atual == ''
+        && getAfter(equipment).data.ultima_ocorrencia_em == request.time
+        && getAfter(equipment).data.ultima_ocorrencia_email == signedInEmail()
+        && ((getAfter(equipment).data.ultima_ocorrencia_historico_id == recordId
+              && request.resource.data.ocorrencia_criada_por == signedInEmail())
+          || (getAfter(equipment).data.ultima_ocorrencia_historico_id == null
+              && getAfter(equipment).data.ultima_ocorrencia == ''));
+    }
+
+    function teacherCorrectsHistoryStudent(recordId) {
+      let equipment = resource.data.id_equipamento;
+      return resource.data.data_hora_devolucao == null
+        && resource.data.email_professor == signedInEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome_aluno', 'ocorrencia'])
+        && request.resource.data.nome_aluno is string
+        && request.resource.data.nome_aluno.size() > 0
+        && request.resource.data.nome_aluno.size() <= 160
+        && request.resource.data.ocorrencia is string
+        && request.resource.data.ocorrencia.size() <= 5000
+        && equipment is path
+        && getAfter(equipment) != null
+        && getAfter(equipment).data.status == 'em_uso'
+        && getAfter(equipment).data.id_historico_atual == recordId
+        && getAfter(equipment).data.email_professor_atual == signedInEmail()
+        && getAfter(equipment).data.aluno_atual == request.resource.data.nome_aluno;
+    }
+
+    function canEditOccurrenceAsAuthor() {
+      return authorized()
+        && ((resource.data.keys().hasAny(['ocorrencia_criada_por'])
+              && resource.data.ocorrencia_criada_por is string
+              && resource.data.ocorrencia_criada_por != ''
+              && resource.data.ocorrencia_criada_por == signedInEmail())
+          || ((!resource.data.keys().hasAny(['ocorrencia_criada_por'])
+                || resource.data.ocorrencia_criada_por == null
+                || resource.data.ocorrencia_criada_por == '')
+              && resource.data.email_professor == signedInEmail()));
+    }
+
+    function latestOccurrenceMirrorIsUpdated(recordId) {
+      let equipment = resource.data.id_equipamento;
+      return equipment is path
+        && (get(equipment) == null
+          || get(equipment).data.ultima_ocorrencia_historico_id != recordId
+          || (getAfter(equipment) != null
+            && getAfter(equipment).data.ultima_ocorrencia_historico_id == recordId
+            && getAfter(equipment).data.ultima_ocorrencia == request.resource.data.ocorrencia
+            && getAfter(equipment).data.ultima_ocorrencia_editada_em == request.time
+            && getAfter(equipment).data.ultima_ocorrencia_editada_por == signedInEmail()));
     }
 
     match /usuarios_autorizados/{uid} {
-      allow get: if signedIn() && request.auth.uid == uid;
+      // A pessoa pode consultar somente o próprio cadastro para o app validar a whitelist.
+      allow get: if microsoftSignedIn() && request.auth.uid == uid;
       allow list: if admin();
-      allow create, update, delete: if admin();
+      allow create: if admin() && uid != request.auth.uid && validAuthorizedUserDocument(uid);
+      allow update: if admin()
+        && validAuthorizedUserDocument(uid)
+        && (uid != request.auth.uid
+          || request.resource.data.email.lower() == resource.data.email.lower());
+      allow delete: if admin() && uid != request.auth.uid;
     }
+
     match /carrinhos/{cartId} {
       allow read: if authorized();
       allow create, update, delete: if admin();
     }
+
     match /equipamentos/{equipmentId} {
       allow read: if authorized();
-      allow create, delete: if admin();
+      allow create: if admin();
+      allow delete: if admin() && resource.data.status != 'em_uso';
       allow update: if admin() || (authorized()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'aluno_atual', 'hora_retirada', 'id_historico_atual',
-          'email_professor_atual', 'nome_professor_atual', 'atualizado_em',
-          'ultima_ocorrencia', 'ultima_ocorrencia_em', 'ultima_ocorrencia_email'
-        ])
-        && ((resource.data.status == 'disponível'
-            && request.resource.data.status == 'em_uso'
-            && request.resource.data.aluno_atual is string
-            && request.resource.data.aluno_atual.size() > 0
-            && request.resource.data.hora_retirada == request.time
-            && request.resource.data.atualizado_em == request.time
-            && request.resource.data.email_professor_atual == request.auth.token.email
-            && existsAfter(/databases/$(database)/documents/historico/$(request.resource.data.id_historico_atual))
-            && getAfter(/databases/$(database)/documents/historico/$(request.resource.data.id_historico_atual)).data.email_professor == request.auth.token.email
-            && getAfter(/databases/$(database)/documents/historico/$(request.resource.data.id_historico_atual)).data.data_hora_retirada == request.time
-            && getAfter(/databases/$(database)/documents/historico/$(request.resource.data.id_historico_atual)).data.data_hora_devolucao == null
-            && getAfter(/databases/$(database)/documents/historico/$(request.resource.data.id_historico_atual)).data.id_equipamento == /databases/$(database)/documents/equipamentos/$(equipmentId))
-          || (resource.data.status == 'em_uso'
-            && request.resource.data.status == 'disponível'
-            && request.resource.data.atualizado_em == request.time
-            && resource.data.email_professor_atual == request.auth.token.email
-            && resource.data.id_historico_atual is string
-            && getAfter(/databases/$(database)/documents/historico/$(resource.data.id_historico_atual)).data.data_hora_devolucao == request.time
-            && request.resource.data.ultima_ocorrencia == getAfter(/databases/$(database)/documents/historico/$(resource.data.id_historico_atual)).data.ocorrencia
-            && request.resource.data.ultima_ocorrencia_em == request.time
-            && request.resource.data.ultima_ocorrencia_email == request.auth.token.email)));
+        && (teacherCheckout(equipmentId)
+          || teacherCorrectsStudent(equipmentId)
+          || teacherReturnsEquipment(equipmentId)
+          || teacherEditsLatestOccurrence()));
     }
+
     match /historico/{recordId} {
-      allow read: if admin() || (authorized() && resource.data.email_professor == request.auth.token.email);
+      allow read: if admin()
+        || (authorized() && resource.data.email_professor == signedInEmail());
+
       allow create: if authorized()
+        && request.resource.data.keys().hasAll([
+          'id_registro', 'id_equipamento', 'email_professor', 'nome_professor', 'nome_aluno',
+          'data_hora_retirada', 'data_hora_devolucao', 'ocorrencia', 'nome_equipamento',
+          'nome_sala', 'numero_patrimonio'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'id_registro', 'id_equipamento', 'email_professor', 'nome_professor', 'nome_aluno',
+          'data_hora_retirada', 'data_hora_devolucao', 'ocorrencia', 'nome_equipamento',
+          'nome_sala', 'numero_patrimonio'
+        ])
         && request.resource.data.id_registro == recordId
-        && request.resource.data.email_professor == request.auth.token.email
+        && request.resource.data.id_equipamento is path
+        && request.resource.data.email_professor == signedInEmail()
+        && request.resource.data.nome_professor is string
+        && request.resource.data.nome_aluno is string
+        && request.resource.data.nome_aluno.size() > 0
         && request.resource.data.data_hora_retirada == request.time
-        && request.resource.data.data_hora_devolucao == null;
-      allow update: if admin() || (authorized()
-        && resource.data.email_professor == request.auth.token.email
-        && resource.data.data_hora_devolucao == null
-        && request.resource.data.data_hora_devolucao == request.time
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'data_hora_devolucao', 'ocorrencia'
-        ]));
-      allow delete: if admin();
+        && request.resource.data.data_hora_devolucao == null
+        && request.resource.data.ocorrencia == ''
+        && getAfter(request.resource.data.id_equipamento) != null
+        && getAfter(request.resource.data.id_equipamento).data.status == 'em_uso'
+        && getAfter(request.resource.data.id_equipamento).data.id_historico_atual == recordId
+        && getAfter(request.resource.data.id_equipamento).data.email_professor_atual == signedInEmail()
+        && getAfter(request.resource.data.id_equipamento).data.aluno_atual == request.resource.data.nome_aluno;
+
+      allow update: if admin()
+        || (authorized()
+          && (teacherReturnsHistory(recordId)
+          || teacherCorrectsHistoryStudent(recordId)
+          || (canEditOccurrenceAsAuthor()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'ocorrencia', 'ocorrencia_editada_em', 'ocorrencia_editada_por', 'ocorrencia_editada_por_nome'
+            ])
+            && request.resource.data.ocorrencia is string
+            && request.resource.data.ocorrencia.size() <= 5000
+            && request.resource.data.ocorrencia_editada_em == request.time
+            && request.resource.data.ocorrencia_editada_por == signedInEmail()
+            && request.resource.data.ocorrencia_editada_por_nome is string
+            && latestOccurrenceMirrorIsUpdated(recordId))));
+
+      // O histórico é trilha de auditoria: usuários do app não removem registros.
+      allow delete: if false;
     }
   }
 }

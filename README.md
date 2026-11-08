@@ -103,13 +103,19 @@ As variáveis com prefixo `EXPO_PUBLIC_` são incorporadas ao cliente e não dev
 
 O repositório está associado ao projeto Firebase `gestao-equipamentos-fatec`. `firebase.json` aponta para `firestore.rules` e `firestore.indexes.json`.
 
-**Status dos testes:** as regras atualmente abertas no Console do Firestore foram mantidas abertas para a fase de testes, conforme combinado. Não use o banco com dados reais enquanto estiver assim. As regras restritivas mantidas neste repositório ainda precisam ser revisadas e publicadas ao fim dos testes:
+**Regras publicadas em 8 de novembro de 2026:** o Firestore exige autenticação Microsoft e um documento correspondente em `usuarios_autorizados/{uid}`, com e-mail correspondente e perfil `admin` ou `professor`. Professores podem consultar o inventário e alterar somente empréstimos próprios; administradores gerenciam inventário e usuários. O app não pode apagar registros do histórico. A publicação das regras entra em vigor no servidor sem exigir uma nova build.
+
+O arquivo `firestore.rules` é a cópia versionada das regras ativas. Para publicar futuras alterações usando a Firebase CLI:
 
 ```bash
-firebase deploy --only firestore:rules,firestore:indexes
+firebase deploy --only firestore:rules
 ```
 
-Confirme o projeto selecionado e as regras no Console antes de publicar.
+Confirme o projeto selecionado (`gestao-equipamentos-fatec`) e revise as regras antes de publicar.
+
+### Devolução em lote
+
+As regras validam cada notebook junto com seu registro de histórico. Para respeitar o limite de acessos entre documentos do Firestore, o app envia as devoluções em grupos internos de até 8 notebooks. O botão continua processando todos os empréstimos selecionados, inclusive mais de 40, em várias gravações sequenciais. Se a conexão falhar no meio, os grupos já concluídos permanecem devolvidos e o restante pode ser tentado novamente. Builds Android anteriores a essa alteração precisam ser atualizadas para incluir o processamento em grupos.
 
 ## Desenvolvimento local
 

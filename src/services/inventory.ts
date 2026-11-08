@@ -188,18 +188,23 @@ export async function returnSingleEquipment(input: {
 
 export async function returnEquipmentBatch(items: EquipamentoComId[], input: { occurrenceById: Record<string, string>; email: string }) {
   const active = items.filter(equipment => equipment.status === 'em_uso');
-  for (let offset = 0; offset < active.length; offset += 200) {
+  if (active.some(equipment => !equipment.id_historico_atual)) {
+    throw new Error('Um dos empréstimos não tem um registro de histórico associado. Peça à T.I. para revisar esse notebook antes da devolução em lote.');
+  }
+
+  // As regras verificam cada par equipamento/histórico com getAfter(). Em grupos
+  // de oito, as referências únicas permanecem abaixo do limite de 20 acessos.
+  for (let offset = 0; offset < active.length; offset += 8) {
     const batch = writeBatch(db);
-    for (const equipment of active.slice(offset, offset + 200)) {
+    for (const equipment of active.slice(offset, offset + 8)) {
       const equipmentDocument = doc(equipmentRef, equipment.documentId);
       const currentHistoryId = equipment.id_historico_atual;
+      if (!currentHistoryId) continue;
       const occurrence = input.occurrenceById[equipment.documentId]?.trim() ?? '';
-      if (currentHistoryId) {
-        batch.update(doc(historyRef, currentHistoryId), {
-          data_hora_devolucao: serverTimestamp(), ocorrencia: occurrence,
-          ocorrencia_criada_por: occurrence ? input.email : '',
-        });
-      }
+      batch.update(doc(historyRef, currentHistoryId), {
+        data_hora_devolucao: serverTimestamp(), ocorrencia: occurrence,
+        ocorrencia_criada_por: occurrence ? input.email : '',
+      });
       batch.update(equipmentDocument, {
         status: 'disponível', aluno_atual: '', hora_retirada: null, id_historico_atual: null,
         email_professor_atual: null, nome_professor_atual: null, atualizado_em: serverTimestamp(),
