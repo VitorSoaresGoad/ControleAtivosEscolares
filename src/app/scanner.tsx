@@ -83,7 +83,7 @@ export default function QrScannerRoute() {
       if (!isAdmin && equipment.email_professor_atual?.toLowerCase() !== userEmail) {
         setFeedback({
           tone: 'warning',
-          text: `${label} está com ${equipment.aluno_atual || 'um aluno'} (Prof. ${equipment.nome_professor_atual ?? equipment.email_professor_atual}). Apenas o professor responsável pode devolvê-lo.`,
+          text: `${label} está em uso por ${equipment.aluno_atual || 'outro responsável'} (Prof. ${equipment.nome_professor_atual ?? equipment.email_professor_atual}). Apenas o professor responsável pode devolvê-lo.`,
         });
         return;
       }
@@ -116,18 +116,14 @@ export default function QrScannerRoute() {
 
   async function confirmBorrow() {
     if (!borrowTarget || !session) return;
-    const student = studentName.trim();
-    if (!student) {
-      Alert.alert('Informe o aluno', 'Digite o nome do aluno antes de confirmar o empréstimo.');
-      return;
-    }
+    const borrower = studentName.trim() || session.profile.nome;
     setSavingBorrow(true);
     try {
       const { equipment, roomName } = borrowTarget;
       const label = equipment.nome?.trim() || `Notebook ${equipment.numero_patrimonio}`;
       await checkoutEquipment({
         equipment,
-        student,
+        student: borrower,
         email: session.profile.email,
         teacherName: session.profile.nome,
         roomName,
@@ -136,7 +132,7 @@ export default function QrScannerRoute() {
       setStudentName('');
       setFeedback({
         tone: 'success',
-        text: `${label} emprestado para ${student}! Você pode ler o próximo QR Code.`,
+        text: `${label} registrado em uso por ${borrower}! Você pode ler o próximo QR Code.`,
       });
     } catch (reason) {
       Alert.alert('Empréstimo não realizado', reason instanceof Error ? reason.message : 'Tente novamente.');
@@ -271,8 +267,8 @@ export default function QrScannerRoute() {
           <Ionicons name="qr-code-outline" size={30} color={colors.muted} />
           <Text style={styles.emptyTitle}>Como usar a câmera</Text>
           <Text style={styles.emptyText}>
-            • Notebook disponível: abre na hora para digitar o nome do aluno e emprestar.{'\n'}
-            • Notebook em uso por você: entra nesta lista para registrar ocorrências e devolver tudo de uma vez.
+            • Equipamento disponível: abre na hora para confirmar o empréstimo (com ou sem nome).{'\n'}
+            • Equipamento em uso por você: entra nesta lista para registrar ocorrências e devolver tudo de uma vez.
           </Text>
         </Card>
       ) : (
@@ -288,7 +284,7 @@ export default function QrScannerRoute() {
                       {roomName ? `${roomName} · ` : ''}Patrimônio: {equipment.numero_patrimonio}
                     </Text>
                     <Text style={styles.returnStudent}>
-                      Aluno: {equipment.aluno_atual || 'Não informado'}
+                      Em uso por: {equipment.aluno_atual || 'Não informado'}
                       {isAdmin && equipment.nome_professor_atual ? ` · Prof. ${equipment.nome_professor_atual}` : ''}
                     </Text>
                   </View>
@@ -366,11 +362,10 @@ export default function QrScannerRoute() {
               </Text>
             </Card>
             <Field
-              label="Nome do aluno"
-              placeholder="Digite o nome completo do aluno"
+              label="Em uso por (opcional)"
+              placeholder={`Deixe vazio p/ ${session.profile.nome}`}
               value={studentName}
               onChangeText={setStudentName}
-              autoFocus
               autoCapitalize="words"
               returnKeyType="done"
               onSubmitEditing={() => void confirmBorrow()}

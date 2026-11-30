@@ -1,6 +1,8 @@
-import React, { type PropsWithChildren } from 'react';
+import React, { useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -10,6 +12,7 @@ import {
   Text,
   TextInput,
   View,
+  type KeyboardEvent,
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
@@ -18,8 +21,90 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius } from '../theme';
 
+function useKeyboardState() {
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [keyboardScreenY, setKeyboardScreenY] = useState(0);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const onShow = (event: KeyboardEvent) => {
+      const height = Math.max(0, event.endCoordinates.height);
+      const screenY = event.endCoordinates.screenY || Dimensions.get('window').height - height;
+      setKeyboardHeight(height);
+      setKeyboardScreenY(screenY);
+    };
+
+    const onHide = () => {
+      setKeyboardHeight(0);
+      setKeyboardScreenY(0);
+    };
+
+    const showSub = Keyboard.addListener(showEvent, onShow);
+    const hideSub = Keyboard.addListener(hideEvent, onHide);
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  return { keyboardHeight, keyboardScreenY };
+}
+
 export function Screen({ children, style }: PropsWithChildren<{ style?: ViewStyle }>) {
-  return <SafeAreaView style={[styles.safe, style]} edges={['top', 'left', 'right']}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>{children}</ScrollView></SafeAreaView>;
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const scrollOffsetRef = useRef(0);
+  const { keyboardHeight, keyboardScreenY } = useKeyboardState();
+
+  useEffect(() => {
+    if (keyboardHeight <= 0 || Platform.OS === 'web') return;
+    const timer = setTimeout(() => {
+      const focused = TextInput.State.currentlyFocusedInput?.();
+      if (!focused || typeof focused.measureInWindow !== 'function') return;
+      focused.measureInWindow((_x, y, _width, height) => {
+        const limitY = (keyboardScreenY || Dimensions.get('window').height - keyboardHeight) - 36;
+        const inputBottom = y + height;
+        if (inputBottom > limitY) {
+          const delta = inputBottom - limitY + 32;
+          scrollRef.current?.scrollTo({
+            y: Math.max(0, scrollOffsetRef.current + delta),
+            animated: true,
+          });
+        }
+      });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [keyboardHeight, keyboardScreenY]);
+
+  return (
+    <SafeAreaView style={[styles.safe, style]} edges={['top', 'left', 'right']}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          ref={scrollRef}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          onScroll={event => {
+            scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={32}
+          contentContainerStyle={[
+            styles.content,
+            Platform.OS === 'android' && keyboardHeight > 0
+              ? { paddingBottom: keyboardHeight + 48 }
+              : null,
+          ]}
+        >
+          {children}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
 }
 
 export function Header({ title, subtitle, onBack, right }: { title: string; subtitle?: string; onBack?: () => void; right?: React.ReactNode }) {
@@ -50,8 +135,16 @@ export function StatusPill({ label, tone }: { label: string; tone: 'green' | 'or
 }
 
 export function SheetModal({ visible, title, onClose, footer, children }: PropsWithChildren<{ visible: boolean; title: string; onClose: () => void; footer?: React.ReactNode }>) {
+  const { keyboardHeight } = useKeyboardState();
+
   return <Modal transparent visible={visible} animationType="slide" onRequestClose={onClose}>
-    <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
+    <KeyboardAvoidingView
+      style={[
+        styles.modalBackdrop,
+        Platform.OS === 'android' && keyboardHeight > 0 ? { paddingBottom: keyboardHeight } : null,
+      ]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
       <View style={styles.sheet}>
         <View style={styles.sheetHandle} />
@@ -64,6 +157,7 @@ export function SheetModal({ visible, title, onClose, footer, children }: PropsW
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   safe: { flex: 1, backgroundColor: colors.canvas },
   content: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 34, gap: 16 },
   header: { flexDirection: 'row', alignItems: 'center', minHeight: 50, gap: 10 },

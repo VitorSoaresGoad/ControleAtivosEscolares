@@ -484,7 +484,7 @@ export default function HistoryRoute() {
       const exportQuery = query(collection(db, 'historico'), ...baseConstraints, orderBy('data_hora_retirada', 'desc'));
       const snapshot = await getDocs(exportQuery);
       const rows: unknown[][] = [
-        ['Data retirada', 'Data devolução', 'Sala', 'Equipamento', 'Patrimônio', 'Professor', 'E-mail do professor', 'Aluno', 'Ocorrência'],
+        ['Data retirada', 'Data devolução', 'Sala', 'Equipamento', 'Patrimônio', 'Professor', 'E-mail do professor', 'Em uso por', 'Ocorrência'],
       ];
       for (const item of snapshot.docs) {
         const data = item.data();
@@ -691,7 +691,7 @@ export default function HistoryRoute() {
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Buscar aluno, notebook, patrimônio, professor ou sala…"
+          placeholder="Buscar responsável, equipamento, patrimônio, professor ou sala…"
           placeholderTextColor="#98A2B3"
           style={styles.searchInput}
         />
@@ -983,7 +983,7 @@ function HistoryRow({
             <StatusPill label={open ? 'Em uso' : 'Devolvido'} tone={open ? 'orange' : 'green'} />
           </View>
           <Text style={styles.studentLine}>
-            <Text style={styles.detailStrong}>Aluno: </Text>
+            <Text style={styles.detailStrong}>Em uso por: </Text>
             {record.nome_aluno || 'Não informado'}
           </Text>
         </View>

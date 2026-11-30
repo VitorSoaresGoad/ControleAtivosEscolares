@@ -64,7 +64,7 @@ export default function ReportsRoute() {
           const time = data.data_hora_retirada?.toDate?.().getTime?.();
           return typeof time === 'number' && (typeof from !== 'number' || time >= from) && (typeof through !== 'number' || time <= through);
         });
-        const rows: unknown[][] = [['Data retirada', 'Data devolução', 'Sala', 'Equipamento', 'Patrimônio', 'Professor', 'E-mail do professor', 'Aluno', 'Ocorrência']];
+        const rows: unknown[][] = [['Data retirada', 'Data devolução', 'Sala', 'Equipamento', 'Patrimônio', 'Professor', 'E-mail do professor', 'Em uso por', 'Ocorrência']];
         records.forEach(data => rows.push([data.data_hora_retirada?.toDate?.().toLocaleString('pt-BR') ?? '', data.data_hora_devolucao?.toDate?.().toLocaleString('pt-BR') ?? 'Em aberto', data.nome_sala ?? '', data.nome_equipamento ?? '', data.numero_patrimonio ?? '', data.nome_professor ?? '', data.email_professor ?? '', data.nome_aluno ?? '', data.ocorrencia ?? '']));
         await exportCsv('historico-sgee.csv', toCsv(rows));
       } else {
@@ -75,7 +75,7 @@ export default function ReportsRoute() {
           if (type === 'room' && path !== cartSnapshot.docs.find(cart => cart.id === cartId)?.ref.path) return false;
           return true;
         });
-        const rows: unknown[][] = [['Sala', 'Nome', 'Patrimônio', 'Número de série', 'Status', 'Aluno atual', 'Retirada', 'Professor atual']];
+        const rows: unknown[][] = [['Sala', 'Nome', 'Patrimônio', 'Número de série', 'Status', 'Em uso por', 'Retirada', 'Professor responsável']];
         records.forEach(({ data, path }) => rows.push([names.get(path) ?? '', data.nome ?? '', data.numero_patrimonio ?? '', data.numero_serie ?? '', data.status ?? '', data.aluno_atual ?? '', data.hora_retirada?.toDate?.().toLocaleString('pt-BR') ?? '', data.nome_professor_atual ?? '']));
         const filename = type === 'maintenance' ? 'equipamentos-em-manutencao.csv' : type === 'room' ? `inventario-${(selectedCart?.nome_sala ?? 'sala').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv` : 'inventario-sgee.csv';
         await exportCsv(filename, toCsv(rows));

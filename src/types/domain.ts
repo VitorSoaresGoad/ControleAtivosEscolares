@@ -2,6 +2,8 @@ import type { DocumentReference, Timestamp } from '../services/firestore';
 
 export type Perfil = 'admin' | 'professor';
 export type StatusEquipamento = 'disponível' | 'em_uso' | 'em_manutencao';
+export type ModeloEtiqueta = 'notebook' | 'tablet';
+export type CorEtiqueta = 'verde' | 'amarelo' | 'azul' | 'vermelho' | 'roxo' | 'laranja' | 'turquesa' | 'cinza';
 
 export interface UsuarioAutorizado {
   email: string;
@@ -17,6 +19,9 @@ export interface Carrinho {
   id_carrinho: string;
   nome_sala: string;
   capacidade_total: number;
+  modelo_etiqueta?: ModeloEtiqueta;
+  letra_etiqueta?: string;
+  cor_etiqueta?: CorEtiqueta;
   ativo?: boolean;
   criado_em?: Timestamp;
 }

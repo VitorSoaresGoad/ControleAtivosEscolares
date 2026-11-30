@@ -4,10 +4,15 @@ import { Redirect, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { Button, Card, Header, Screen, SheetModal, StatusPill } from '../components/UI';
-import { QrCodeSvg } from '../components/QrCodeSvg';
+import { EquipmentLabelPreview } from '../components/EquipmentLabelPreview';
 import { statusTone, subscribeToAllEquipment, subscribeToCarts } from '../services/inventory';
-import { buildEquipmentQrValue } from '../services/qr';
-import { printQrLabels, shareQrLabelsPdf, type PrintableQrLabel } from '../services/qrPrint';
+import {
+  printQrLabels,
+  shareQrLabelsPdf,
+  type LabelPrintMode,
+  type LabelPrintSize,
+  type PrintableQrLabel,
+} from '../services/qrPrint';
 import { STATUS_LABEL, type CarrinhoResumo, type EquipamentoComId } from '../types/domain';
 import { colors } from '../theme';
 
@@ -25,6 +30,8 @@ export default function AdminQrCodesRoute() {
   const [cartFilter, setCartFilter] = useState<string>('todos');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [previewItems, setPreviewItems] = useState<PrintableQrLabel[]>([]);
+  const [printMode, setPrintMode] = useState<LabelPrintMode>('completa');
+  const [printSize, setPrintSize] = useState<LabelPrintSize>('padrao');
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
@@ -47,8 +54,8 @@ export default function AdminQrCodesRoute() {
     };
   }, [session]);
 
-  const cartNames = useMemo(
-    () => new Map(carts.map(cart => [cart.documentId, cart.nome_sala])),
+  const cartsById = useMemo(
+    () => new Map(carts.map(cart => [cart.documentId, cart])),
     [carts],
   );
 
@@ -60,11 +67,11 @@ export default function AdminQrCodesRoute() {
         const cartId = item.id_carrinho?.id ?? '';
         if (cartFilter !== 'todos' && cartId !== cartFilter) return false;
         if (!normalizedSearch) return true;
-        const roomName = cartNames.get(cartId) ?? '';
+        const roomName = cartsById.get(cartId)?.nome_sala ?? '';
         const text = `${item.nome ?? ''} ${item.numero_patrimonio} ${item.numero_serie ?? ''} ${roomName}`;
         return normalizeSearchText(text).includes(normalizedSearch);
       }),
-    [equipment, cartFilter, normalizedSearch, cartNames],
+    [equipment, cartFilter, normalizedSearch, cartsById],
   );
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -103,19 +110,24 @@ export default function AdminQrCodesRoute() {
 
   function openPreview(items: EquipamentoComId[]) {
     setPreviewItems(
-      items.map(item => ({
-        equipment: item,
-        roomName: cartNames.get(item.id_carrinho?.id ?? '') ?? 'Sem sala',
-      })),
+      items.map(item => {
+        const cart = cartsById.get(item.id_carrinho?.id ?? '') ?? null;
+        return {
+          equipment: item,
+          roomName: cart?.nome_sala ?? 'Sem sala',
+          cart,
+        };
+      }),
     );
   }
 
-  async function handleExport(mode: 'print' | 'share') {
+  async function handleExport(action: 'print' | 'share') {
     if (previewItems.length === 0) return;
     setExporting(true);
     try {
-      if (mode === 'print') await printQrLabels(previewItems);
-      else await shareQrLabelsPdf(previewItems);
+      const options = { mode: printMode, size: printSize };
+      if (action === 'print') await printQrLabels(previewItems, options);
+      else await shareQrLabelsPdf(previewItems, options);
     } catch (reason) {
       Alert.alert(
         'Não foi possível gerar as etiquetas',
@@ -131,8 +143,8 @@ export default function AdminQrCodesRoute() {
   return (
     <Screen>
       <Header
-        title="QR Codes dos notebooks"
-        subtitle="Gere etiquetas individuais ou em lote"
+        title="Etiquetas e QR Codes"
+        subtitle="Gere etiquetas da escola individuais ou em lote"
         onBack={() => router.back()}
       />
 
@@ -188,8 +200,8 @@ export default function AdminQrCodesRoute() {
           ) : null}
         </View>
         <Button
-          title={selectedIds.length > 0 ? `Gerar QR em lote (${selectedIds.length})` : 'Selecione notebooks para lote'}
-          icon="qr-code-outline"
+          title={selectedIds.length > 0 ? `Gerar etiquetas em lote (${selectedIds.length})` : 'Selecione equipamentos para lote'}
+          icon="pricetag-outline"
           disabled={selectedEquipment.length === 0}
           onPress={() => openPreview(selectedEquipment)}
         />
@@ -206,12 +218,12 @@ export default function AdminQrCodesRoute() {
       ) : filtered.length === 0 ? (
         <Card style={styles.empty}>
           <Ionicons name="laptop-outline" size={34} color={colors.muted} />
-          <Text style={styles.emptyText}>Nenhum notebook encontrado.</Text>
+          <Text style={styles.emptyText}>Nenhum equipamento encontrado.</Text>
         </Card>
       ) : (
         filtered.map(item => {
           const checked = selectedSet.has(item.documentId);
-          const roomName = cartNames.get(item.id_carrinho?.id ?? '') ?? 'Sem sala';
+          const roomName = cartsById.get(item.id_carrinho?.id ?? '')?.nome_sala ?? 'Sem sala';
           return (
             <Card key={item.documentId} style={checked ? styles.itemCardSelected : styles.itemCard}>
               <View style={styles.itemRow}>
@@ -241,11 +253,11 @@ export default function AdminQrCodesRoute() {
                 <Pressable
                   onPress={() => openPreview([item])}
                   accessibilityRole="button"
-                  accessibilityLabel={`Gerar QR Code de ${item.nome ?? item.numero_patrimonio}`}
+                  accessibilityLabel={`Gerar etiqueta de ${item.nome ?? item.numero_patrimonio}`}
                   style={styles.singleQrBtn}
                 >
-                  <Ionicons name="qr-code-outline" size={18} color={colors.blue} />
-                  <Text style={styles.singleQrText}>QR</Text>
+                  <Ionicons name="qr-code-outline" size={17} color={colors.blue} />
+                  <Text style={styles.singleQrText}>Etiqueta</Text>
                 </Pressable>
               </View>
             </Card>
@@ -255,12 +267,12 @@ export default function AdminQrCodesRoute() {
 
       <SheetModal
         visible={previewItems.length > 0}
-        title={previewItems.length === 1 ? 'QR Code do notebook' : `QR Codes em lote (${previewItems.length})`}
+        title={previewItems.length === 1 ? 'Etiqueta do equipamento' : `Etiquetas em lote (${previewItems.length})`}
         onClose={() => { if (!exporting) setPreviewItems([]); }}
         footer={
           <View style={styles.modalActions}>
             <Button
-              title="Compartilhar / Baixar"
+              title="Compartilhar PDF"
               icon="share-outline"
               variant="secondary"
               loading={exporting}
@@ -277,23 +289,54 @@ export default function AdminQrCodesRoute() {
           </View>
         }
       >
-        <Text style={styles.modalHint}>
-          Cada QR Code identifica unicamente o notebook no sistema para empréstimo e devolução rápida pela câmera.
+        <Text style={styles.sectionLabel}>Formato de impressão</Text>
+        <View style={styles.optionRow}>
+          {([
+            { id: 'completa', label: 'Etiqueta completa' },
+            { id: 'mini-qr', label: 'Somente Mini-QR' },
+          ] as { id: LabelPrintMode; label: string }[]).map(opt => (
+            <Pressable
+              key={opt.id}
+              onPress={() => setPrintMode(opt.id)}
+              style={[styles.optionPill, printMode === opt.id && styles.optionPillSelected]}
+            >
+              <Text style={[styles.optionPillText, printMode === opt.id && styles.optionPillTextSelected]}>
+                {opt.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        {printMode === 'completa' ? (
+          <>
+            <Text style={styles.sectionLabel}>Tamanho na folha A4</Text>
+            <View style={styles.optionRow}>
+              {([
+                { id: 'compacta', label: 'Compacta (6 × 3,8 cm)' },
+                { id: 'padrao', label: 'Padrão (6,8 × 4,4 cm)' },
+                { id: 'grande', label: 'Grande (8 × 5 cm)' },
+              ] as { id: LabelPrintSize; label: string }[]).map(opt => (
+                <Pressable
+                  key={opt.id}
+                  onPress={() => setPrintSize(opt.id)}
+                  style={[styles.optionPill, printSize === opt.id && styles.optionPillSelected]}
+                >
+                  <Text style={[styles.optionPillText, printSize === opt.id && styles.optionPillTextSelected]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        ) : null}
+
+        <Text style={styles.sectionLabel}>
+          Pré-visualização {previewItems.length > 6 ? `(mostrando 6 de ${previewItems.length})` : ''}
         </Text>
-        <View style={styles.previewGrid}>
-          {previewItems.map(({ equipment: item, roomName }) => {
-            const qrValue = buildEquipmentQrValue(item.documentId);
-            return (
-              <View key={item.documentId} style={previewItems.length === 1 ? styles.previewCardSingle : styles.previewCard}>
-                <Text style={styles.previewRoom}>{roomName}</Text>
-                <QrCodeSvg value={qrValue} size={previewItems.length === 1 ? 210 : 128} />
-                <Text style={styles.previewName}>{item.nome ?? `Notebook ${item.numero_patrimonio}`}</Text>
-                <Text style={styles.previewMeta}>Patrimônio: {item.numero_patrimonio}</Text>
-                {item.numero_serie ? <Text style={styles.previewMeta}>Série: {item.numero_serie}</Text> : null}
-                <Text selectable style={styles.previewId}>{qrValue}</Text>
-              </View>
-            );
-          })}
+        <View style={printMode === 'mini-qr' ? styles.miniPreviewGrid : styles.previewList}>
+          {previewItems.slice(0, 6).map(item => (
+            <EquipmentLabelPreview key={item.equipment.documentId} item={item} mode={printMode} />
+          ))}
         </View>
       </SheetModal>
     </Screen>
@@ -328,14 +371,14 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', paddingVertical: 28 },
   emptyText: { color: colors.muted, fontSize: 13 },
   errorText: { color: colors.red, fontSize: 12 },
-  modalHint: { color: colors.muted, fontSize: 12, lineHeight: 18 },
-  previewGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'center' },
-  previewCardSingle: { width: '100%', backgroundColor: colors.white, borderRadius: 16, padding: 18, borderWidth: 1, borderColor: colors.line, alignItems: 'center', gap: 8 },
-  previewCard: { width: '47%', minWidth: 148, flexGrow: 1, backgroundColor: colors.white, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: colors.line, alignItems: 'center', gap: 6 },
-  previewRoom: { color: colors.blue, fontSize: 10, fontWeight: '800', textTransform: 'uppercase', textAlign: 'center' },
-  previewName: { color: colors.ink, fontSize: 13, fontWeight: '800', textAlign: 'center' },
-  previewMeta: { color: colors.muted, fontSize: 11, textAlign: 'center' },
-  previewId: { color: colors.muted, fontSize: 9, fontFamily: 'monospace', textAlign: 'center' },
+  sectionLabel: { color: colors.ink, fontSize: 12, fontWeight: '800' },
+  optionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  optionPill: { borderWidth: 1, borderColor: colors.line, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: colors.white },
+  optionPillSelected: { borderColor: colors.blue, backgroundColor: colors.blue },
+  optionPillText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
+  optionPillTextSelected: { color: colors.white },
+  previewList: { gap: 12 },
+  miniPreviewGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'center' },
   modalActions: { flexDirection: 'row', gap: 9 },
   modalActionButton: { flex: 1 },
 });

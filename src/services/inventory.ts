@@ -4,7 +4,7 @@ import {
 } from './firestore';
 import { db } from './firebase';
 import { parseEquipmentQrValue } from './qr';
-import type { Carrinho, CarrinhoResumo, Equipamento, EquipamentoComId, RegistroHistorico, StatusEquipamento } from '../types/domain';
+import type { Carrinho, CarrinhoResumo, CorEtiqueta, Equipamento, EquipamentoComId, ModeloEtiqueta, RegistroHistorico, StatusEquipamento } from '../types/domain';
 
 const cartsRef = collection(db, 'carrinhos');
 const equipmentRef = collection(db, 'equipamentos');
@@ -91,6 +91,7 @@ export async function findEquipmentByQr(rawValue: string): Promise<{ equipment: 
 }
 
 export async function checkoutEquipment(input: { equipment: EquipamentoComId; student: string; email: string; teacherName: string; roomName?: string }) {
+  const borrower = input.student.trim() || input.teacherName.trim() || input.email;
   const equipmentDocument = doc(equipmentRef, input.equipment.documentId);
   const historyDocument = doc(historyRef);
   await runTransaction(db, async transaction => {
@@ -99,13 +100,13 @@ export async function checkoutEquipment(input: { equipment: EquipamentoComId; st
     const data = current.data() as Equipamento;
     if (data.status !== 'disponível') throw new Error('Este equipamento não está disponível. Atualize a lista.');
     transaction.update(equipmentDocument, {
-      status: 'em_uso', aluno_atual: input.student.trim(), hora_retirada: serverTimestamp(),
+      status: 'em_uso', aluno_atual: borrower, hora_retirada: serverTimestamp(),
       id_historico_atual: historyDocument.id, email_professor_atual: input.email,
       nome_professor_atual: input.teacherName, atualizado_em: serverTimestamp(),
     });
     transaction.set(historyDocument, {
       id_registro: historyDocument.id, id_equipamento: equipmentDocument, email_professor: input.email,
-      nome_professor: input.teacherName, nome_aluno: input.student.trim(), data_hora_retirada: serverTimestamp(),
+      nome_professor: input.teacherName, nome_aluno: borrower, data_hora_retirada: serverTimestamp(),
       data_hora_devolucao: null, ocorrencia: '', nome_equipamento: input.equipment.nome ?? `Notebook ${input.equipment.numero_patrimonio}`,
       nome_sala: input.roomName ?? '', numero_patrimonio: input.equipment.numero_patrimonio,
     } satisfies Omit<RegistroHistorico, 'data_hora_retirada'> & { data_hora_retirada: unknown });
@@ -265,11 +266,56 @@ export async function returnEquipmentBatch(items: EquipamentoComId[], input: { o
   }
 }
 
-export async function saveCart(input: { documentId?: string; name: string; capacity: number }) {
+export async function saveCart(input: {
+  documentId?: string;
+  name: string;
+  capacity: number;
+  labelModel?: ModeloEtiqueta;
+  labelLetter?: string;
+  labelColor?: CorEtiqueta;
+}) {
   const target = input.documentId ? doc(cartsRef, input.documentId) : doc(cartsRef);
-  const data: Partial<Carrinho> = { id_carrinho: target.id, nome_sala: input.name.trim(), capacidade_total: input.capacity, ativo: true };
+  const data: Partial<Carrinho> = {
+    id_carrinho: target.id,
+    nome_sala: input.name.trim(),
+    capacidade_total: input.capacity,
+    modelo_etiqueta: input.labelModel ?? 'notebook',
+    letra_etiqueta: (input.labelLetter ?? '').trim().toUpperCase().slice(0, 4),
+    cor_etiqueta: input.labelColor ?? 'azul',
+    ativo: true,
+  };
   if (input.documentId) await updateDoc(target, data);
   else await setDoc(target, { ...data, criado_em: serverTimestamp() });
+}
+
+export function buildRenamedEquipmentName(item: EquipamentoComId, newPrefix: string): string {
+  const cleanPrefix = newPrefix.trim();
+  const current = (item.nome ?? '').trim();
+  const trailingNumber = current.match(/(\d+)\s*$/);
+  if (trailingNumber?.[1]) {
+    return `${cleanPrefix} ${trailingNumber[1]}`;
+  }
+  return item.numero_patrimonio.trim()
+    ? `${cleanPrefix} ${item.numero_patrimonio.trim()}`
+    : cleanPrefix;
+}
+
+export async function renameCartEquipmentPrefix(items: EquipamentoComId[], newPrefix: string) {
+  const cleanPrefix = newPrefix.trim();
+  if (!cleanPrefix) throw new Error('Informe o novo nome base para os equipamentos.');
+  if (items.length === 0) return;
+
+  for (let offset = 0; offset < items.length; offset += 400) {
+    const batch = writeBatch(db);
+    for (const item of items.slice(offset, offset + 400)) {
+      const nextName = buildRenamedEquipmentName(item, cleanPrefix);
+      batch.update(doc(equipmentRef, item.documentId), {
+        nome: nextName,
+        atualizado_em: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
 }
 
 export async function deleteCart(cartId: string) {
