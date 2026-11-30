@@ -6,23 +6,26 @@ Sistema Mobile para Gestão de Equipamentos Escolares (SGEE). O app substitui o 
 
 O link abaixo abre a build Android mais recente. Abra-o no celular Android, baixe o APK e confirme a instalação. Se o Android solicitar, permita a instalação de aplicativos pela origem usada para abrir o arquivo.
 
-**Build preview atual — versão 1.0.0, `versionCode` 3:**
+**Build preview atual — versão 1.0.0, `versionCode` 5 (canal `preview`):**
 
-[Abrir build e instalar o SGEE Mobile](https://expo.dev/accounts/vitorgoad/projects/gestao-equipamentos/builds/33ef185f-ebc7-4d94-ba08-6054b4c4d922)
+[Abrir build e instalar o SGEE Mobile](https://expo.dev/accounts/vitorgoad/projects/gestao-equipamentos/builds/ebba6133-e2d7-4e0b-b058-293ba0edf1f2)
 
-Essa é uma build interna de teste distribuída pelo EAS. O login Microsoft exige conexão com a internet e uma conta cadastrada na lista autorizada do Firestore.
+Essa é uma build interna de teste distribuída pelo EAS e já conta com suporte a atualizações remotas automáticas (**EAS Update**). O login Microsoft exige conexão com a internet e uma conta cadastrada na lista autorizada do Firestore.
 
 ## Funcionalidades
 
 - Login exclusivamente por Microsoft SSO, com autorização conferida no Firestore.
 - Perfis de acesso `admin` (T.I.) e `professor`.
 - Painel com salas/carrinhos e contagens de notebooks disponíveis, em uso e em manutenção.
-- Empréstimo por equipamento, com nome do aluno e registro automático no histórico.
+- Empréstimo por equipamento (via lista ou leitura de **QR Code**), com nome do aluno e registro automático no histórico.
+- Geração e impressão/exportação de etiquetas **QR Code** exclusivas por notebook (`sgee://equipamento/<id>`), tanto individualmente quanto em lote no painel administrativo.
+- Leitor de **QR Code** pela câmera para agilizar o empréstimo imediato ou montar uma lista rápida de devolução com registro de ocorrências.
+- Devolução em lote com rodapé fixo e opção de remover equipamentos específicos da seleção (professores devolvem apenas os próprios empréstimos; administradores gerenciam toda a sala).
 - Busca por notebook e aluno; filtros por disponibilidade, uso e manutenção.
-- Devolução de empréstimos, inclusive em lote para os equipamentos do professor.
+- Histórico de empréstimos preparado para alto volume diário: abas **Meus empréstimos** e **Todos da escola**, agrupamento visual por dia e por sala/professor, navegação dia a dia e consulta direta por data/período ou patrimônio.
 - Registro e correção de ocorrências no histórico. O autor da ocorrência e o administrador podem corrigi-la.
-- Painel administrativo para cadastrar usuários autorizados, salas/carrinhos e equipamentos, gerenciar manutenção e realizar devolução forçada.
-- Histórico de uso e exportação de relatórios CSV.
+- Painel administrativo para cadastrar usuários autorizados, salas/carrinhos e equipamentos, gerar etiquetas QR, gerenciar manutenção, realizar devolução forçada e exportar relatórios CSV.
+- Atualizações remotas (*Over-The-Air*) via **EAS Update**, com verificação automática ao abrir o app e botão manual **Verificar atualizações** em *Meu perfil*.
 
 As ocorrências permanecem associadas ao registro histórico; não há expiração automática configurada. A ocorrência pode ser corrigida, com identificação de quem fez a alteração.
 
@@ -32,14 +35,16 @@ As ocorrências permanecem associadas ao registro histórico; não há expiraç�
 - Expo Router para navegação; as telas ficam em `src/app/`.
 - Firebase Authentication com provedor Microsoft e Cloud Firestore.
 - React Native Firebase no Android; o cliente Firebase para Web atende a versão Web.
+- `expo-camera`, `expo-print`, `qrcode` e `react-native-svg` para geração, impressão e leitura de QR Codes (com fallback `jsqr` na Web).
+- `expo-updates` e **EAS Update** para envio de atualizações remotas sem exigir nova compilação de APK.
 - EAS Build para gerar APKs de teste e pacotes Android para loja.
 
 Pastas principais:
 
-- `src/app/`: login, painel, sala/carrinho, histórico, gestão e relatórios.
-- `src/components/`: componentes visuais compartilhados.
+- `src/app/`: login, painel, sala/carrinho, leitor de QR (`scanner.tsx`), gerador de etiquetas QR (`qr-codes.tsx`), histórico, gestão e relatórios.
+- `src/components/`: componentes visuais compartilhados, renderização SVG de QR Code e câmera multiplataforma.
 - `src/contexts/`: sessão e estado de autenticação.
-- `src/services/`: Firebase, autorização, inventário e relatórios.
+- `src/services/`: Firebase, autorização, inventário, geração/impressão de QR Codes e relatórios.
 - `assets/`: ícones, identidade visual e imagens.
 - `plugins/`: configuração Android necessária para compatibilizar a versão do Firebase Android BoM com o toolchain do Expo SDK 58.
 
@@ -103,12 +108,12 @@ As variáveis com prefixo `EXPO_PUBLIC_` são incorporadas ao cliente e não dev
 
 O repositório está associado ao projeto Firebase `gestao-equipamentos-fatec`. `firebase.json` aponta para `firestore.rules` e `firestore.indexes.json`.
 
-**Regras publicadas em 8 de novembro de 2026:** o Firestore exige autenticação Microsoft e um documento correspondente em `usuarios_autorizados/{uid}`, com e-mail correspondente e perfil `admin` ou `professor`. Professores podem consultar o inventário e alterar somente empréstimos próprios; administradores gerenciam inventário e usuários. O app não pode apagar registros do histórico. A publicação das regras entra em vigor no servidor sem exigir uma nova build.
+**Regras publicadas em 29 de novembro de 2026:** o Firestore exige autenticação Microsoft e um documento correspondente em `usuarios_autorizados/{uid}`, com e-mail correspondente e perfil `admin` ou `professor`. Usuários autorizados podem consultar o inventário e o histórico compartilhado da escola, mas professores só podem registrar, corrigir ou devolver empréstimos vinculados ao próprio e-mail; administradores gerenciam inventário e usuários. O app não pode apagar registros do histórico. A publicação das regras entra em vigor no servidor sem exigir uma nova build.
 
 O arquivo `firestore.rules` é a cópia versionada das regras ativas. Para publicar futuras alterações usando a Firebase CLI:
 
 ```bash
-firebase deploy --only firestore:rules
+npx -y firebase-tools@latest deploy --only firestore:rules
 ```
 
 Confirme o projeto selecionado (`gestao-equipamentos-fatec`) e revise as regras antes de publicar.
@@ -144,6 +149,22 @@ npm run lint
 npm run typecheck
 npx expo-doctor
 ```
+
+## Enviar atualizações remotas (sem gerar nova build)
+
+Para publicar alterações de interface, telas, regras de tela ou correções de JavaScript/TypeScript diretamente para os celulares com o APK instalado (`versionCode` 5 ou superior):
+
+```bash
+npm run ota:preview -- --message "Descrição da atualização"
+```
+
+Para o canal de produção:
+
+```bash
+npm run ota:production -- --message "Descrição da atualização"
+```
+
+Novas builds completas só são necessárias quando houver adição/remoção de bibliotecas nativas ou mudanças na configuração nativa (`app.json`, permissões ou ícones).
 
 ## Gerar novas builds Android
 
