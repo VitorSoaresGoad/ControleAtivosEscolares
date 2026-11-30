@@ -5,8 +5,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { doc, getDoc } from '../../services/firestore';
 import { useAuth } from '../../contexts/AuthContext';
 import { Screen, Header, Card, Button, Field, SheetModal, StatusPill } from '../../components/UI';
+import { QrCodeSvg } from '../../components/QrCodeSvg';
 import { db } from '../../services/firebase';
 import { changeEquipmentStatus, checkoutEquipment, correctActiveLoanStudent, deleteEquipment, forceReturn, returnEquipmentBatch, returnSingleEquipment, saveEquipment, statusTone, subscribeToCartEquipment } from '../../services/inventory';
+import { buildEquipmentQrValue } from '../../services/qr';
+import { printQrLabels, shareQrLabelsPdf } from '../../services/qrPrint';
 import type { Carrinho, EquipamentoComId, StatusEquipamento } from '../../types/domain';
 import { STATUS_LABEL } from '../../types/domain';
 import { colors } from '../../theme';
@@ -36,8 +39,11 @@ export default function CartRoute() {
   const [singleReturnDamaged, setSingleReturnDamaged] = useState(false);
   const [savingSingleReturn, setSavingSingleReturn] = useState(false);
   const [returnVisible, setReturnVisible] = useState(false);
+  const [excludedReturnIds, setExcludedReturnIds] = useState<string[]>([]);
   const [occurrences, setOccurrences] = useState<Record<string, string>>({});
   const [savingReturn, setSavingReturn] = useState(false);
+  const [qrTarget, setQrTarget] = useState<EquipamentoComId | null>(null);
+  const [printingQr, setPrintingQr] = useState(false);
   const [editTarget, setEditTarget] = useState<EquipamentoComId | null | undefined>(undefined);
   const [manageTarget, setManageTarget] = useState<EquipamentoComId | null>(null);
   const [managerNote, setManagerNote] = useState('');
@@ -64,8 +70,10 @@ export default function CartRoute() {
   }, []);
 
   const isAdmin = session?.profile.perfil === 'admin';
+  const userEmail = session?.profile.email.toLowerCase() ?? '';
   const inUse = equipment.filter(item => item.status === 'em_uso');
-  const returnable = isAdmin ? inUse : inUse.filter(item => item.email_professor_atual === session?.profile.email);
+  const returnable = isAdmin ? inUse : inUse.filter(item => item.email_professor_atual?.toLowerCase() === userEmail);
+  const batchReturnItems = useMemo(() => returnable.filter(item => !excludedReturnIds.includes(item.documentId)), [returnable, excludedReturnIds]);
   const counts = useMemo(() => ({ total: equipment.length, available: equipment.filter(item => item.status === 'disponível').length, use: inUse.length, maintenance: equipment.filter(item => item.status === 'em_manutencao').length }), [equipment, inUse.length]);
   const normalizedSearch = normalizeSearchText(search);
   const visible = useMemo(() => equipment.filter(item => (filter === 'todos' || item.status === filter) && (!normalizedSearch || normalizeSearchText(`${item.nome ?? ''} ${item.aluno_atual ?? ''}`).includes(normalizedSearch))), [equipment, filter, normalizedSearch]);
@@ -135,12 +143,33 @@ export default function CartRoute() {
   }
 
   async function returnAll() {
+    if (batchReturnItems.length === 0) return;
     setSavingReturn(true);
     try {
-      await returnEquipmentBatch(returnable, { occurrenceById: occurrences, email: session!.profile.email });
-      setReturnVisible(false); setOccurrences({});
+      await returnEquipmentBatch(batchReturnItems, {
+        occurrenceById: occurrences,
+        email: session!.profile.email,
+        teacherName: session!.profile.nome,
+      });
+      setReturnVisible(false);
+      setExcludedReturnIds([]);
+      setOccurrences({});
     } catch (error) { Alert.alert('Devolução não concluída', error instanceof Error ? error.message : 'Tente novamente.'); }
     finally { setSavingReturn(false); }
+  }
+
+  async function handlePrintSingleQr(mode: 'print' | 'share') {
+    if (!qrTarget) return;
+    setPrintingQr(true);
+    try {
+      const payload = [{ equipment: qrTarget, roomName: cart?.nome_sala ?? '' }];
+      if (mode === 'print') await printQrLabels(payload);
+      else await shareQrLabelsPdf(payload);
+    } catch (error) {
+      Alert.alert('Não foi possível gerar a etiqueta', error instanceof Error ? error.message : 'Tente novamente.');
+    } finally {
+      setPrintingQr(false);
+    }
   }
 
   async function adminStatus(item: EquipamentoComId, status: StatusEquipamento) {
@@ -170,10 +199,13 @@ export default function CartRoute() {
 
   return <Screen>
     <Header title={cart?.nome_sala ?? 'Carregando sala…'} subtitle={`${counts.total} notebooks · ${counts.available} disponíveis`} onBack={() => router.back()} right={isAdmin ? <Pressable onPress={() => setEditTarget(null)} style={styles.addButton} accessibilityLabel="Adicionar notebook"><Ionicons name="add" size={25} color={colors.white} /></Pressable> : null} />
-    {returnable.length > 0 ? <Button title={`${isAdmin ? 'Devolver todos' : 'Devolver meus'} · ${returnable.length}`} icon="return-down-back-outline" onPress={() => setReturnVisible(true)} /> : null}
+    <View style={styles.quickRow}>
+      <Button title="Ler QR Code" icon="qr-code-outline" variant="secondary" onPress={() => router.push('/scanner')} style={styles.quickButton} />
+      {returnable.length > 0 ? <Button title={`${isAdmin ? 'Devolver todos' : 'Devolver meus'} · ${returnable.length}`} icon="return-down-back-outline" onPress={() => { setExcludedReturnIds([]); setReturnVisible(true); }} style={styles.quickButton} /> : null}
+    </View>
     <View style={styles.search}><Ionicons name="search" size={18} color={colors.muted} /><TextInput value={search} onChangeText={setSearch} placeholder="Buscar notebook ou aluno…" placeholderTextColor="#98A2B3" style={styles.searchInput} /></View>
     <View style={styles.filters}>{(['todos', 'disponível', 'em_uso', 'em_manutencao'] as Filter[]).map(value => <Pressable key={value} onPress={() => setFilter(value)} style={[styles.filter, filter === value && styles.filterSelected]}><Text style={[styles.filterText, filter === value && styles.filterTextSelected]}>{value === 'todos' ? `Todos ${counts.total}` : value === 'disponível' ? `Disponíveis ${counts.available}` : value === 'em_uso' ? `Em uso ${counts.use}` : `Manutenção ${counts.maintenance}`}</Text></Pressable>)}</View>
-    {busy ? <View style={styles.centerInline}><ActivityIndicator color={colors.blue} /></View> : equipmentError ? <Card><Text style={styles.formError}>Não foi possível carregar os equipamentos: {equipmentError}</Text></Card> : visible.length === 0 ? <Card style={styles.empty}><Ionicons name="laptop-outline" size={34} color={colors.muted} /><Text style={styles.emptyText}>{search ? 'Nenhum equipamento encontrado.' : 'Nenhum notebook nesta categoria.'}</Text></Card> : visible.map(item => <EquipmentCard key={item.documentId} item={item} now={now} isAdmin={isAdmin} canCorrectStudent={isAdmin || item.email_professor_atual === session.profile.email} student={students[item.documentId] ?? ''} setStudent={value => setStudents(current => ({ ...current, [item.documentId]: value }))} saving={savingId === item.documentId} onBorrow={() => void borrow(item)} onCorrectStudent={() => { setCorrectedStudent(item.aluno_atual); setCorrectTarget(item); }} onReturnSingle={() => { setSingleReturnTarget(item); setSingleReturnOccurrence(''); setSingleReturnDamaged(false); }} onEdit={() => setEditTarget(item)} onManage={() => { setManagerError(''); setManagerNote(''); setManageTarget(item); }} onDelete={() => { setDeleteError(''); setDeleteTarget(item); }} />)}
+    {busy ? <View style={styles.centerInline}><ActivityIndicator color={colors.blue} /></View> : equipmentError ? <Card><Text style={styles.formError}>Não foi possível carregar os equipamentos: {equipmentError}</Text></Card> : visible.length === 0 ? <Card style={styles.empty}><Ionicons name="laptop-outline" size={34} color={colors.muted} /><Text style={styles.emptyText}>{search ? 'Nenhum equipamento encontrado.' : 'Nenhum notebook nesta categoria.'}</Text></Card> : visible.map(item => <EquipmentCard key={item.documentId} item={item} now={now} isAdmin={isAdmin} canCorrectStudent={isAdmin || item.email_professor_atual?.toLowerCase() === userEmail} student={students[item.documentId] ?? ''} setStudent={value => setStudents(current => ({ ...current, [item.documentId]: value }))} saving={savingId === item.documentId} onBorrow={() => void borrow(item)} onCorrectStudent={() => { setCorrectedStudent(item.aluno_atual); setCorrectTarget(item); }} onReturnSingle={() => { setSingleReturnTarget(item); setSingleReturnOccurrence(''); setSingleReturnDamaged(false); }} onShowQr={() => setQrTarget(item)} onEdit={() => setEditTarget(item)} onManage={() => { setManagerError(''); setManagerNote(''); setManageTarget(item); }} onDelete={() => { setDeleteError(''); setDeleteTarget(item); }} />)}
 
     <SheetModal visible={correctTarget !== null} title="Corrigir aluno do empréstimo" onClose={() => { if (!savingCorrection) { setCorrectTarget(null); setCorrectedStudent(''); } }}>
       <Text style={styles.sheetHint}>{correctTarget?.nome ?? `Notebook ${correctTarget?.numero_patrimonio ?? ''}`} continua emprestado; somente o nome vinculado será corrigido.</Text>
@@ -191,10 +223,77 @@ export default function CartRoute() {
       <View style={styles.modalActions}><Button title="Cancelar" variant="secondary" disabled={savingSingleReturn} onPress={closeSingleReturn} /><Button title={singleReturnDamaged ? 'Enviar à manutenção' : 'Devolver notebook'} icon={singleReturnDamaged ? 'build-outline' : 'return-down-back-outline'} loading={savingSingleReturn} onPress={() => void confirmSingleReturn()} /></View>
     </SheetModal>
 
-    <SheetModal visible={returnVisible} title="Confirmar devolução" onClose={() => setReturnVisible(false)}>
-      <Text style={styles.sheetHint}>{isAdmin ? `Devolver todos os ${returnable.length} notebooks em uso nesta sala.` : `Devolver os ${returnable.length} notebooks emprestados por você.`} Você pode registrar uma ocorrência por equipamento.</Text>
-      {returnable.map(item => <View key={item.documentId} style={styles.returnItem}><View style={styles.returnHeader}><Text style={styles.returnName}>{item.nome ?? `Notebook ${item.numero_patrimonio}`}</Text><Text style={styles.returnStudent}>{item.aluno_atual}</Text></View><Field label="Ocorrência (opcional)" placeholder="Ex.: tela piscando" value={occurrences[item.documentId] ?? ''} onChangeText={value => setOccurrences(current => ({ ...current, [item.documentId]: value }))} /></View>)}
-      <View style={styles.modalActions}><Button title="Cancelar" variant="secondary" onPress={() => setReturnVisible(false)} /><Button title="Confirmar devolução" icon="checkmark" loading={savingReturn} onPress={() => void returnAll()} /></View>
+    <SheetModal
+      visible={returnVisible}
+      title="Confirmar devolução"
+      onClose={() => { if (!savingReturn) setReturnVisible(false); }}
+      footer={
+        <View style={styles.modalActions}>
+          <Button title="Cancelar" variant="secondary" disabled={savingReturn} onPress={() => setReturnVisible(false)} style={styles.modalActionButton} />
+          <Button title={`Confirmar (${batchReturnItems.length})`} icon="checkmark" disabled={batchReturnItems.length === 0} loading={savingReturn} onPress={() => void returnAll()} style={styles.modalActionButton} />
+        </View>
+      }
+    >
+      <Text style={styles.sheetHint}>
+        {isAdmin
+          ? `Selecionados ${batchReturnItems.length} de ${returnable.length} notebooks em uso nesta sala.`
+          : `Selecionados ${batchReturnItems.length} de ${returnable.length} notebooks emprestados por você.`} Você pode remover itens que não serão devolvidos agora ou registrar ocorrências.
+      </Text>
+      {excludedReturnIds.length > 0 ? (
+        <Pressable onPress={() => setExcludedReturnIds([])} style={styles.restoreRow} accessibilityRole="button">
+          <Ionicons name="refresh-outline" size={16} color={colors.blue} />
+          <Text style={styles.restoreText}>Restaurar todos ({returnable.length})</Text>
+        </Pressable>
+      ) : null}
+      {batchReturnItems.length === 0 ? (
+        <Card style={styles.empty}>
+          <Text style={styles.emptyText}>Nenhum notebook restante na devolução em lote.</Text>
+        </Card>
+      ) : batchReturnItems.map(item => (
+        <View key={item.documentId} style={styles.returnItem}>
+          <View style={styles.returnHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.returnName}>{item.nome ?? `Notebook ${item.numero_patrimonio}`}</Text>
+              <Text style={styles.returnMeta}>
+                Aluno: {item.aluno_atual || 'Não informado'}
+                {isAdmin && item.nome_professor_atual ? ` · Prof. ${item.nome_professor_atual}` : ''}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setExcludedReturnIds(current => current.includes(item.documentId) ? current : [...current, item.documentId])}
+              accessibilityRole="button"
+              accessibilityLabel={`Remover ${item.nome ?? item.numero_patrimonio} da devolução em lote`}
+              style={styles.removeReturnButton}
+            >
+              <Ionicons name="close-circle-outline" size={18} color={colors.red} />
+              <Text style={styles.removeReturnText}>Remover</Text>
+            </Pressable>
+          </View>
+          <Field label="Ocorrência (opcional)" placeholder="Ex.: tela piscando" value={occurrences[item.documentId] ?? ''} onChangeText={value => setOccurrences(current => ({ ...current, [item.documentId]: value }))} />
+        </View>
+      ))}
+    </SheetModal>
+
+    <SheetModal
+      visible={qrTarget !== null}
+      title="QR Code do notebook"
+      onClose={() => { if (!printingQr) setQrTarget(null); }}
+      footer={
+        <View style={styles.modalActions}>
+          <Button title="Compartilhar / Baixar" icon="share-outline" variant="secondary" loading={printingQr} onPress={() => void handlePrintSingleQr('share')} style={styles.modalActionButton} />
+          <Button title="Imprimir" icon="print-outline" loading={printingQr} onPress={() => void handlePrintSingleQr('print')} style={styles.modalActionButton} />
+        </View>
+      }
+    >
+      {qrTarget ? (
+        <View style={styles.qrPreview}>
+          <Text style={styles.qrRoom}>{cart?.nome_sala ?? 'Sala'}</Text>
+          <QrCodeSvg value={buildEquipmentQrValue(qrTarget.documentId)} size={210} />
+          <Text style={styles.qrTitle}>{qrTarget.nome ?? `Notebook ${qrTarget.numero_patrimonio}`}</Text>
+          <Text style={styles.qrMeta}>Patrimônio: {qrTarget.numero_patrimonio}{qrTarget.numero_serie ? ` · Série: ${qrTarget.numero_serie}` : ''}</Text>
+          <Text selectable style={styles.qrCodeId}>{buildEquipmentQrValue(qrTarget.documentId)}</Text>
+        </View>
+      ) : null}
     </SheetModal>
 
     <SheetModal visible={manageTarget !== null} title={manageTarget ? `Gerenciar ${manageTarget.nome ?? `Notebook ${manageTarget.numero_patrimonio}`}` : 'Gerenciar notebook'} onClose={() => setManageTarget(null)}>
@@ -225,15 +324,15 @@ export default function CartRoute() {
   </Screen>;
 }
 
-function EquipmentCard({ item, isAdmin, canCorrectStudent, student, setStudent, saving, now, onBorrow, onCorrectStudent, onReturnSingle, onEdit, onManage, onDelete }: {
+function EquipmentCard({ item, isAdmin, canCorrectStudent, student, setStudent, saving, now, onBorrow, onCorrectStudent, onReturnSingle, onShowQr, onEdit, onManage, onDelete }: {
   item: EquipamentoComId; isAdmin: boolean; canCorrectStudent: boolean; student: string; setStudent: (value: string) => void; saving: boolean; now: number; onBorrow: () => void;
-  onCorrectStudent: () => void; onReturnSingle: () => void; onEdit: () => void; onManage: () => void; onDelete: () => void;
+  onCorrectStudent: () => void; onReturnSingle: () => void; onShowQr: () => void; onEdit: () => void; onManage: () => void; onDelete: () => void;
 }) {
   const borrowedAt = item.hora_retirada?.toDate().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const overdue = now > 0 && item.status === 'em_uso' && item.hora_retirada && now - item.hora_retirada.toMillis() >= 90 * 60 * 1000;
   return <Card style={styles.equipmentCard}>
     <View style={styles.equipmentTop}><View style={{ flex: 1 }}><View style={styles.equipmentHeading}><Text style={styles.equipmentName}>{item.nome ?? `Notebook ${item.numero_patrimonio}`}</Text><StatusPill label={STATUS_LABEL[item.status]} tone={statusTone(item.status)} /></View><Text style={styles.patrimony}>Patrimônio: {item.numero_patrimonio}{item.numero_serie ? `  ·  Série: ${item.numero_serie}` : ''}</Text></View>
-      {isAdmin ? <View style={styles.iconActions}><Pressable accessibilityLabel="Editar notebook" onPress={onEdit}><Ionicons name="create-outline" size={19} color={colors.blue} /></Pressable><Pressable accessibilityLabel="Gerenciar notebook" onPress={onManage}><Ionicons name="build-outline" size={18} color={colors.orange} /></Pressable><Pressable accessibilityLabel="Remover notebook" onPress={onDelete}><Ionicons name="trash-outline" size={18} color={colors.red} /></Pressable></View> : null}
+      {isAdmin ? <View style={styles.iconActions}><Pressable accessibilityLabel="Gerar QR Code" onPress={onShowQr}><Ionicons name="qr-code-outline" size={18} color={colors.ink} /></Pressable><Pressable accessibilityLabel="Editar notebook" onPress={onEdit}><Ionicons name="create-outline" size={19} color={colors.blue} /></Pressable><Pressable accessibilityLabel="Gerenciar notebook" onPress={onManage}><Ionicons name="build-outline" size={18} color={colors.orange} /></Pressable><Pressable accessibilityLabel="Remover notebook" onPress={onDelete}><Ionicons name="trash-outline" size={18} color={colors.red} /></Pressable></View> : null}
     </View>
     {item.status === 'disponível' ? <View style={styles.borrowRow}><TextInput value={student} onChangeText={setStudent} placeholder="Digite o nome do aluno…" placeholderTextColor="#98A2B3" style={styles.studentInput} returnKeyType="done" onSubmitEditing={onBorrow} /><Pressable onPress={onBorrow} disabled={saving} style={[styles.borrowButton, saving && { opacity: 0.6 }]}><Text style={styles.borrowButtonText}>{saving ? 'Salvando…' : 'Emprestar'}</Text></Pressable></View> : null}
     {item.status === 'em_uso' ? <View style={styles.activeLoan}>
@@ -264,10 +363,11 @@ function EquipmentForm({ cartId, item, onClose }: { cartId: string; item: Equipa
 
 const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.canvas }, centerInline: { padding: 36, alignItems: 'center' }, addButton: { height: 38, width: 38, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blue, borderRadius: 19 },
+  quickRow: { flexDirection: 'row', gap: 9, flexWrap: 'wrap' }, quickButton: { flex: 1, minWidth: 150 },
   search: { minHeight: 47, flexDirection: 'row', gap: 10, alignItems: 'center', paddingHorizontal: 14, borderRadius: 12, backgroundColor: '#E9EDF2' }, searchInput: { flex: 1, color: colors.ink, fontSize: 14 },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 }, filter: { backgroundColor: colors.white, borderColor: colors.line, borderWidth: 1, borderRadius: 99, paddingHorizontal: 11, paddingVertical: 8 }, filterSelected: { backgroundColor: colors.blue, borderColor: colors.blue }, filterText: { color: colors.muted, fontWeight: '700', fontSize: 10 }, filterTextSelected: { color: colors.white },
   equipmentCard: { padding: 13, gap: 12 }, equipmentTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 }, equipmentHeading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }, equipmentName: { fontSize: 14, fontWeight: '800', color: colors.ink }, patrimony: { marginTop: 6, color: colors.muted, fontSize: 11 }, iconActions: { flexDirection: 'row', gap: 13, paddingTop: 2 },
   borrowRow: { flexDirection: 'row', gap: 8, alignItems: 'center' }, studentInput: { flex: 1, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 11, minHeight: 42, fontSize: 12, color: colors.ink }, borrowButton: { backgroundColor: colors.blue, paddingHorizontal: 13, minHeight: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center' }, borrowButtonText: { color: colors.white, fontWeight: '800', fontSize: 12 },
   activeLoan: { gap: 8, borderRadius: 10, backgroundColor: '#F5F6F8', padding: 10 }, activeLoanInfo: { flexDirection: 'row', alignItems: 'center', gap: 7 }, activeName: { fontSize: 13, color: colors.ink, fontWeight: '800' }, activeMeta: { marginTop: 3, color: colors.muted, fontSize: 10 }, forceButton: { padding: 5 }, loanActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 }, correctionButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 4 }, correctionButtonText: { color: colors.blue, fontWeight: '700', fontSize: 11 }, damageToggle: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 12, borderRadius: 10, backgroundColor: '#FFF7ED' }, damageTitle: { color: colors.ink, fontSize: 12, fontWeight: '800' }, damageHint: { color: colors.muted, fontSize: 11, marginTop: 3 }, blocked: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 9, borderRadius: 9, backgroundColor: colors.redSoft }, blockedText: { fontSize: 11, color: colors.red, fontWeight: '700' },
-  empty: { alignItems: 'center', paddingVertical: 28 }, emptyText: { color: colors.muted, fontSize: 13 }, formError: { color: colors.red, fontSize: 12, lineHeight: 18 }, occurrence: { flexDirection: 'row', gap: 6, alignItems: 'flex-start', backgroundColor: colors.redSoft, padding: 8, borderRadius: 8 }, occurrenceText: { flex: 1, color: colors.red, fontSize: 11 }, sheetHint: { color: colors.muted, fontSize: 13, lineHeight: 19 }, returnItem: { backgroundColor: colors.white, borderRadius: 13, padding: 12, gap: 12 }, returnHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 }, returnName: { color: colors.ink, fontWeight: '800', fontSize: 13, flex: 1 }, returnStudent: { color: colors.orange, fontWeight: '700', fontSize: 12 }, modalActions: { flexDirection: 'row', gap: 9 },
+  empty: { alignItems: 'center', paddingVertical: 28 }, emptyText: { color: colors.muted, fontSize: 13 }, formError: { color: colors.red, fontSize: 12, lineHeight: 18 }, occurrence: { flexDirection: 'row', gap: 6, alignItems: 'flex-start', backgroundColor: colors.redSoft, padding: 8, borderRadius: 8 }, occurrenceText: { flex: 1, color: colors.red, fontSize: 11 }, sheetHint: { color: colors.muted, fontSize: 13, lineHeight: 19 }, returnItem: { backgroundColor: colors.white, borderRadius: 13, padding: 12, gap: 12, borderWidth: 1, borderColor: colors.line }, returnHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }, returnName: { color: colors.ink, fontWeight: '800', fontSize: 13 }, returnMeta: { color: colors.orange, fontWeight: '700', fontSize: 11, marginTop: 3 }, removeReturnButton: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.redSoft, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8 }, removeReturnText: { color: colors.red, fontSize: 11, fontWeight: '700' }, restoreRow: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: colors.blueSoft, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 9 }, restoreText: { color: colors.blue, fontSize: 12, fontWeight: '700' }, qrPreview: { alignItems: 'center', gap: 10, paddingVertical: 8 }, qrRoom: { color: colors.blue, fontSize: 12, fontWeight: '800', textTransform: 'uppercase' }, qrTitle: { color: colors.ink, fontSize: 17, fontWeight: '800', textAlign: 'center' }, qrMeta: { color: colors.muted, fontSize: 12, textAlign: 'center' }, qrCodeId: { color: colors.muted, fontSize: 11, fontFamily: 'monospace', textAlign: 'center' }, modalActions: { flexDirection: 'row', gap: 9 }, modalActionButton: { flex: 1 },
 });

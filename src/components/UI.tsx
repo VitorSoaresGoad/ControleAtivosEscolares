@@ -1,13 +1,16 @@
 import React, { type PropsWithChildren } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type StyleProp,
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
@@ -27,13 +30,13 @@ export function Header({ title, subtitle, onBack, right }: { title: string; subt
   </View>;
 }
 
-export function Card({ children, style }: PropsWithChildren<{ style?: ViewStyle }>) {
+export function Card({ children, style }: PropsWithChildren<{ style?: StyleProp<ViewStyle> }>) {
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
-export function Button({ title, onPress, variant = 'primary', disabled, loading, icon }: { title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'danger' | 'ghost'; disabled?: boolean; loading?: boolean; icon?: keyof typeof Ionicons.glyphMap }) {
-  return <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled || loading} style={({ pressed }) => [styles.button, styles[`button_${variant}`], (disabled || loading) && styles.buttonDisabled, pressed && styles.buttonPressed]}>
-    {loading ? <ActivityIndicator color={variant === 'primary' ? colors.white : colors.blue} /> : <>{icon ? <Ionicons name={icon} size={18} color={variant === 'primary' || variant === 'danger' ? colors.white : colors.blue} /> : null}<Text style={[styles.buttonText, (variant === 'secondary' || variant === 'ghost') && styles.buttonTextSecondary]}>{title}</Text></>}
+export function Button({ title, onPress, variant = 'primary', disabled, loading, icon, style }: { title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'danger' | 'ghost'; disabled?: boolean; loading?: boolean; icon?: keyof typeof Ionicons.glyphMap; style?: StyleProp<ViewStyle> }) {
+  return <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled || loading} style={({ pressed }) => [styles.button, styles[`button_${variant}`], (disabled || loading) && styles.buttonDisabled, pressed && styles.buttonPressed, style]}>
+    {loading ? <ActivityIndicator color={variant === 'primary' || variant === 'danger' ? colors.white : colors.blue} /> : <>{icon ? <Ionicons name={icon} size={18} color={variant === 'primary' || variant === 'danger' ? colors.white : colors.blue} /> : null}<Text style={[styles.buttonText, (variant === 'secondary' || variant === 'ghost') && styles.buttonTextSecondary]}>{title}</Text></>}
   </Pressable>;
 }
 
@@ -46,9 +49,17 @@ export function StatusPill({ label, tone }: { label: string; tone: 'green' | 'or
   return <View style={[styles.pill, { backgroundColor: palette[0] }]}><View style={[styles.dot, { backgroundColor: palette[1] }]} /><Text style={[styles.pillText, { color: palette[1] }]}>{label}</Text></View>;
 }
 
-export function SheetModal({ visible, title, onClose, children }: PropsWithChildren<{ visible: boolean; title: string; onClose: () => void }>) {
+export function SheetModal({ visible, title, onClose, footer, children }: PropsWithChildren<{ visible: boolean; title: string; onClose: () => void; footer?: React.ReactNode }>) {
   return <Modal transparent visible={visible} animationType="slide" onRequestClose={onClose}>
-    <View style={styles.modalBackdrop}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} /><View style={styles.sheet}><View style={styles.sheetHandle} /><View style={styles.sheetHeader}><Text style={styles.sheetTitle}>{title}</Text><Pressable onPress={onClose} accessibilityLabel="Fechar"><Ionicons name="close" size={24} color={colors.muted} /></Pressable></View><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>{children}</ScrollView></View></View>
+    <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      <View style={styles.sheet}>
+        <View style={styles.sheetHandle} />
+        <View style={styles.sheetHeader}><Text style={styles.sheetTitle}>{title}</Text><Pressable onPress={onClose} accessibilityLabel="Fechar"><Ionicons name="close" size={24} color={colors.muted} /></Pressable></View>
+        <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator nestedScrollEnabled contentContainerStyle={styles.sheetContent}>{children}</ScrollView>
+        {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
+      </View>
+    </KeyboardAvoidingView>
   </Modal>;
 }
 
@@ -64,15 +75,17 @@ const styles = StyleSheet.create({
   button: { minHeight: 48, borderRadius: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
   button_primary: { backgroundColor: colors.blue }, button_secondary: { backgroundColor: colors.blueSoft }, button_danger: { backgroundColor: colors.red }, button_ghost: { backgroundColor: 'transparent' },
   buttonDisabled: { opacity: 0.5 }, buttonPressed: { opacity: 0.82 },
-  buttonText: { color: colors.white, fontWeight: '700', fontSize: 15 }, buttonTextSecondary: { color: colors.blue },
+  buttonText: { color: colors.white, fontWeight: '700', fontSize: 15, flexShrink: 1, textAlign: 'center' }, buttonTextSecondary: { color: colors.blue },
   fieldWrap: { gap: 7 }, fieldLabel: { color: colors.ink, fontSize: 13, fontWeight: '700' },
   field: { minHeight: 48, borderRadius: radius.input, paddingHorizontal: 14, color: colors.ink, backgroundColor: colors.white, borderColor: colors.line, borderWidth: 1, fontSize: 15 },
   fieldMultiline: { minHeight: 94, paddingTop: 12, textAlignVertical: 'top' }, error: { color: colors.red, fontSize: 12 },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 6 },
   dot: { height: 7, width: 7, borderRadius: 4 }, pillText: { fontSize: 11, fontWeight: '800' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(16,24,40,0.4)', justifyContent: 'flex-end' },
-  sheet: { maxHeight: '90%', backgroundColor: colors.canvas, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 30, gap: 16 },
+  sheet: { maxHeight: '90%', backgroundColor: colors.canvas, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 30, gap: 16, overflow: 'hidden' },
   sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 9, backgroundColor: '#CBD2DB' },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, sheetTitle: { fontWeight: '800', color: colors.ink, fontSize: 19 },
-  sheetContent: { gap: 16, paddingBottom: 6, flexShrink: 1 },
+  sheetScroll: { flexGrow: 0, flexShrink: 1 },
+  sheetContent: { gap: 16, paddingBottom: 6 },
+  sheetFooter: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12 },
 });

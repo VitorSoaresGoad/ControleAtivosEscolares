@@ -230,8 +230,7 @@ service cloud.firestore {
     }
 
     match /historico/{recordId} {
-      allow read: if admin()
-        || (authorized() && resource.data.email_professor == signedInEmail());
+      allow read: if authorized();
 
       allow create: if authorized()
         && request.resource.data.keys().hasAll([

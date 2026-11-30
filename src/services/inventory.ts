@@ -1,8 +1,9 @@
 import {
-  collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, runTransaction, serverTimestamp,
+  collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy, query, runTransaction, serverTimestamp,
   setDoc, updateDoc, where, writeBatch, type DocumentReference, type Unsubscribe,
 } from './firestore';
 import { db } from './firebase';
+import { parseEquipmentQrValue } from './qr';
 import type { Carrinho, CarrinhoResumo, Equipamento, EquipamentoComId, RegistroHistorico, StatusEquipamento } from '../types/domain';
 
 const cartsRef = collection(db, 'carrinhos');
@@ -33,18 +34,60 @@ export function subscribeToCarts(onData: (items: CarrinhoResumo[]) => void, onEr
   return () => { stopCarts(); stopCounts?.(); };
 }
 
+function sortEquipmentList(items: EquipamentoComId[]) {
+  items.sort((a, b) => {
+    const aName = a.nome?.trim() || `Notebook ${a.numero_patrimonio}`;
+    const bName = b.nome?.trim() || `Notebook ${b.numero_patrimonio}`;
+    return aName.localeCompare(bName, 'pt-BR', { numeric: true, sensitivity: 'base' })
+      || a.numero_patrimonio.localeCompare(b.numero_patrimonio, 'pt-BR', { numeric: true });
+  });
+  return items;
+}
+
 export function subscribeToCartEquipment(cartId: string, onData: (items: EquipamentoComId[]) => void, onError: (error: Error) => void): Unsubscribe {
   const ref = doc(db, 'carrinhos', cartId);
   return onSnapshot(query(equipmentRef, where('id_carrinho', '==', ref)), snapshot => {
     const items = snapshot.docs.map(d => ({ ...d.data(), documentId: d.id } as EquipamentoComId));
-    items.sort((a, b) => {
-      const aName = a.nome?.trim() || `Notebook ${a.numero_patrimonio}`;
-      const bName = b.nome?.trim() || `Notebook ${b.numero_patrimonio}`;
-      return aName.localeCompare(bName, 'pt-BR', { numeric: true, sensitivity: 'base' })
-        || a.numero_patrimonio.localeCompare(b.numero_patrimonio, 'pt-BR', { numeric: true });
-    });
-    onData(items);
+    onData(sortEquipmentList(items));
   }, onError);
+}
+
+export function subscribeToAllEquipment(onData: (items: EquipamentoComId[]) => void, onError: (error: Error) => void): Unsubscribe {
+  return onSnapshot(equipmentRef, snapshot => {
+    const items = snapshot.docs.map(d => ({ ...d.data(), documentId: d.id } as EquipamentoComId));
+    onData(sortEquipmentList(items));
+  }, onError);
+}
+
+export async function findEquipmentByQr(rawValue: string): Promise<{ equipment: EquipamentoComId; roomName: string }> {
+  const parsed = parseEquipmentQrValue(rawValue);
+  let snapshot = parsed.equipmentId ? await getDoc(doc(equipmentRef, parsed.equipmentId)) : null;
+
+  if ((!snapshot || !snapshot.exists()) && parsed.rawQuery) {
+    if (!parsed.rawQuery.includes('/')) {
+      const byId = await getDoc(doc(equipmentRef, parsed.rawQuery));
+      if (byId.exists()) snapshot = byId;
+    }
+    if (!snapshot || !snapshot.exists()) {
+      const byPatrimony = await getDocs(query(equipmentRef, where('numero_patrimonio', '==', parsed.rawQuery)));
+      snapshot = byPatrimony.docs[0] ?? null;
+    }
+  }
+
+  if (!snapshot || !snapshot.exists()) {
+    throw new Error('Nenhum notebook cadastrado corresponde a este QR Code.');
+  }
+
+  const equipment = { ...snapshot.data(), documentId: snapshot.id } as EquipamentoComId;
+  let roomName = '';
+  if (equipment.id_carrinho) {
+    const cartSnapshot = await getDoc(equipment.id_carrinho);
+    if (cartSnapshot.exists()) {
+      roomName = (cartSnapshot.data() as Carrinho).nome_sala ?? '';
+    }
+  }
+
+  return { equipment, roomName };
 }
 
 export async function checkoutEquipment(input: { equipment: EquipamentoComId; student: string; email: string; teacherName: string; roomName?: string }) {
@@ -186,8 +229,9 @@ export async function returnSingleEquipment(input: {
   });
 }
 
-export async function returnEquipmentBatch(items: EquipamentoComId[], input: { occurrenceById: Record<string, string>; email: string }) {
+export async function returnEquipmentBatch(items: EquipamentoComId[], input: { occurrenceById: Record<string, string>; email: string; teacherName?: string }) {
   const active = items.filter(equipment => equipment.status === 'em_uso');
+  if (active.length === 0) return;
   if (active.some(equipment => !equipment.id_historico_atual)) {
     throw new Error('Um dos empréstimos não tem um registro de histórico associado. Peça à T.I. para revisar esse notebook antes da devolução em lote.');
   }
@@ -201,10 +245,15 @@ export async function returnEquipmentBatch(items: EquipamentoComId[], input: { o
       const currentHistoryId = equipment.id_historico_atual;
       if (!currentHistoryId) continue;
       const occurrence = input.occurrenceById[equipment.documentId]?.trim() ?? '';
-      batch.update(doc(historyRef, currentHistoryId), {
-        data_hora_devolucao: serverTimestamp(), ocorrencia: occurrence,
+      const historyPayload: Record<string, unknown> = {
+        data_hora_devolucao: serverTimestamp(),
+        ocorrencia: occurrence,
         ocorrencia_criada_por: occurrence ? input.email : '',
-      });
+      };
+      if (input.teacherName !== undefined) {
+        historyPayload.ocorrencia_criada_por_nome = occurrence ? input.teacherName : '';
+      }
+      batch.update(doc(historyRef, currentHistoryId), historyPayload);
       batch.update(equipmentDocument, {
         status: 'disponível', aluno_atual: '', hora_retirada: null, id_historico_atual: null,
         email_professor_atual: null, nome_professor_atual: null, atualizado_em: serverTimestamp(),

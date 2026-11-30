@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
+import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { Screen, Header, Card, StatusPill, Button, SheetModal } from '../components/UI';
@@ -10,10 +12,13 @@ import { colors } from '../theme';
 
 export default function DashboardRoute() {
   const { session, loading, logout } = useAuth();
+  const { isUpdatePending, currentlyRunning } = Updates.useUpdates();
   const [carts, setCarts] = useState<CarrinhoResumo[]>([]);
   const [loadingCarts, setLoadingCarts] = useState(true);
   const [error, setError] = useState('');
   const [profileVisible, setProfileVisible] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateNote, setUpdateNote] = useState('');
 
   useEffect(() => {
     if (!session) return;
@@ -25,11 +30,53 @@ export default function DashboardRoute() {
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={colors.blue} /></View>;
   if (!session) return <Redirect href="/" />;
   const isAdmin = session.profile.perfil === 'admin';
+  const appVersion = Constants.expoConfig?.version ?? '1.0.0';
+  const shortUpdateId = currentlyRunning.updateId ? currentlyRunning.updateId.slice(0, 8) : null;
+
+  async function checkAndApplyUpdate() {
+    if (Platform.OS === 'web' || !Updates.isEnabled) {
+      setUpdateNote('As atualizações remotas (OTA) funcionam no aplicativo Android instalado. No navegador de testes, basta recarregar a página.');
+      return;
+    }
+    setCheckingUpdate(true);
+    setUpdateNote('');
+    try {
+      const result = await Updates.checkForUpdateAsync();
+      if (!result.isAvailable) {
+        setUpdateNote('Você já está usando a versão mais recente do aplicativo.');
+        return;
+      }
+      setUpdateNote('Baixando nova atualização…');
+      const fetched = await Updates.fetchUpdateAsync();
+      if (fetched.isNew) {
+        await Updates.reloadAsync();
+      } else {
+        setUpdateNote('Você já está usando a versão mais recente do aplicativo.');
+      }
+    } catch {
+      Alert.alert('Verificação não concluída', 'Não foi possível buscar atualizações agora. Verifique a internet e tente novamente.');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
 
   return <Screen>
-    <Header title="Carrinhos e salas" subtitle={`Olá, ${session.profile.nome.split(' ')[0]}`} right={<Pressable accessibilityRole="button" accessibilityLabel="Abrir perfil" onPress={() => setProfileVisible(true)} style={styles.account}><Ionicons name="person-circle-outline" size={24} color={colors.blue} /></Pressable>} />
+    <Header title="Carrinhos e salas" subtitle={`Olá, ${session.profile.nome.split(' ')[0]}`} right={<Pressable accessibilityRole="button" accessibilityLabel="Abrir perfil" onPress={() => { setUpdateNote(''); setProfileVisible(true); }} style={styles.account}><Ionicons name="person-circle-outline" size={24} color={colors.blue} /></Pressable>} />
 
-    {isAdmin ? <Card style={styles.adminBanner}><View style={styles.bannerIcon}><Ionicons name="settings-outline" size={22} color={colors.blue} /></View><View style={{ flex: 1 }}><Text style={styles.bannerTitle}>Painel de gestão</Text><Text style={styles.bannerSubtitle}>Inventário, manutenção e relatórios</Text></View><Pressable onPress={() => router.push('/admin')} accessibilityLabel="Abrir gestão"><Ionicons name="chevron-forward" size={22} color={colors.blue} /></Pressable></Card> : null}
+    {isUpdatePending ? (
+      <Pressable onPress={() => void Updates.reloadAsync()} style={styles.updateBanner} accessibilityRole="button">
+        <Ionicons name="cloud-download-outline" size={20} color={colors.green} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.updateBannerTitle}>Nova atualização pronta!</Text>
+          <Text style={styles.updateBannerSubtitle}>Toque aqui para reiniciar e aplicar as melhorias agora.</Text>
+        </View>
+        <Ionicons name="refresh" size={19} color={colors.green} />
+      </Pressable>
+    ) : null}
+
+    {isAdmin ? <Card style={styles.adminBanner}><View style={styles.bannerIcon}><Ionicons name="settings-outline" size={22} color={colors.blue} /></View><View style={{ flex: 1 }}><Text style={styles.bannerTitle}>Painel de gestão</Text><Text style={styles.bannerSubtitle}>Inventário, QR Codes e relatórios</Text></View><Pressable onPress={() => router.push('/admin')} accessibilityLabel="Abrir gestão"><Ionicons name="chevron-forward" size={22} color={colors.blue} /></Pressable></Card> : null}
+
+    <Button title="Ler QR Code · Emprestar ou devolver" icon="qr-code-outline" onPress={() => router.push('/scanner')} />
 
     <View style={styles.sectionRow}><Text style={styles.sectionTitle}>Visão geral</Text><Pressable style={styles.historyLink} onPress={() => router.push('/history')}><Ionicons name="time-outline" size={17} color={colors.blue} /><Text style={styles.linkText}>Meu histórico</Text></Pressable></View>
     <View style={styles.summaryGrid}>
@@ -56,7 +103,13 @@ export default function DashboardRoute() {
         <Text selectable style={styles.profileEmail}>{session.profile.email}</Text>
         <Text style={styles.profileLabel}>Tipo de acesso</Text>
         <Text style={styles.profileValue}>{isAdmin ? 'Administrador' : 'Professor'}</Text>
+        <Text style={styles.profileLabel}>Versão do aplicativo</Text>
+        <Text style={styles.profileEmail}>
+          v{appVersion}{shortUpdateId ? ` · Atualização #${shortUpdateId}` : Updates.isEnabled ? ' · Versão base do APK' : ' · Ambiente de testes'}
+        </Text>
       </Card>
+      {updateNote ? <Text style={styles.updateNoteText}>{updateNote}</Text> : null}
+      <Button title="Verificar atualizações" variant="secondary" icon="cloud-download-outline" loading={checkingUpdate} onPress={() => void checkAndApplyUpdate()} />
       <Button title="Sair da conta" variant="danger" icon="log-out-outline" onPress={() => { setProfileVisible(false); void logout(); }} />
     </SheetModal>
   </Screen>;
@@ -70,7 +123,8 @@ function Summary({ label, value, tone, icon }: { label: string; value: number; t
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.canvas }, account: { width: 42, height: 42, borderRadius: 22, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center' },
-  profileSummary: { alignItems: 'center', gap: 7, paddingVertical: 6 }, profileAvatar: { height: 58, width: 58, borderRadius: 29, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' }, profileName: { color: colors.ink, fontWeight: '800', fontSize: 17, textAlign: 'center' }, profileRole: { color: colors.muted, fontSize: 12 }, profileDetails: { gap: 5 }, profileLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', marginTop: 5 }, profileEmail: { color: colors.ink, fontSize: 14 }, profileValue: { color: colors.ink, fontSize: 14, fontWeight: '700' },
+  profileSummary: { alignItems: 'center', gap: 7, paddingVertical: 6 }, profileAvatar: { height: 58, width: 58, borderRadius: 29, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' }, profileName: { color: colors.ink, fontWeight: '800', fontSize: 17, textAlign: 'center' }, profileRole: { color: colors.muted, fontSize: 12 }, profileDetails: { gap: 5 }, profileLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', marginTop: 5 }, profileEmail: { color: colors.ink, fontSize: 14 }, profileValue: { color: colors.ink, fontSize: 14, fontWeight: '700' }, updateNoteText: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: 'center' },
+  updateBanner: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, borderRadius: 14, backgroundColor: colors.greenSoft, borderWidth: 1, borderColor: '#B7E7CD' }, updateBannerTitle: { color: colors.ink, fontWeight: '800', fontSize: 13 }, updateBannerSubtitle: { color: colors.muted, fontSize: 11, marginTop: 2 },
   adminBanner: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.blueSoft, borderColor: '#D9E5FF' }, bannerIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white }, bannerTitle: { color: colors.ink, fontWeight: '800', fontSize: 14 }, bannerSubtitle: { color: colors.muted, fontSize: 11, marginTop: 3 },
   sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }, sectionTitle: { color: colors.ink, fontWeight: '800', fontSize: 16 }, historyLink: { flexDirection: 'row', alignItems: 'center', gap: 5 }, linkText: { color: colors.blue, fontWeight: '700', fontSize: 12 },
   summaryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 }, summary: { width: '48%', flexGrow: 1, minHeight: 116, justifyContent: 'space-between', padding: 13, gap: 3 }, summaryIcon: { height: 30, width: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center' }, summaryValue: { fontSize: 25, fontWeight: '900', lineHeight: 28 }, summaryLabel: { color: colors.muted, fontSize: 11, fontWeight: '600' },

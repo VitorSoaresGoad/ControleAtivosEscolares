@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.vitorgoad.sgee",
-      "versionCode": 3,
+      "versionCode": 5,
       "googleServicesFile": "./google-services.json",
       "icon": "./assets/icon.png",
       "adaptiveIcon": {
@@ -21,7 +21,10 @@
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -32,6 +35,14 @@
       "expo-secure-store",
       "expo-sharing",
       "expo-web-browser",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Permitir que o SGEE Mobile use a câmera para ler o QR Code dos notebooks.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
       [
         "./plugins/withFirebaseBom.js",
         {
@@ -52,6 +63,12 @@
         "projectId": "9e10cfa9-50ad-432a-acf0-2056e6e050c3"
       }
     },
-    "owner": "vitorgoad"
+    "owner": "vitorgoad",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/9e10cfa9-50ad-432a-acf0-2056e6e050c3"
+    }
   }
 }

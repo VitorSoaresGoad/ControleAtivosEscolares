@@ -5,11 +5,13 @@
       "environment": "preview",
       "android": {
         "buildType": "apk"
-      }
+      },
+      "channel": "preview"
     },
     "production": {
       "distribution": "store",
-      "environment": "production"
+      "environment": "production",
+      "channel": "production"
     }
   }
 }
