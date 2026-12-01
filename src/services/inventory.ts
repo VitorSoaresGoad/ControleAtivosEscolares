@@ -91,7 +91,7 @@ export async function findEquipmentByQr(rawValue: string): Promise<{ equipment: 
 }
 
 export async function checkoutEquipment(input: { equipment: EquipamentoComId; student: string; email: string; teacherName: string; roomName?: string }) {
-  const borrower = input.student.trim() || input.teacherName.trim() || input.email;
+  const borrower = (input.student.trim() || input.teacherName.trim() || input.email).slice(0, 160);
   const equipmentDocument = doc(equipmentRef, input.equipment.documentId);
   const historyDocument = doc(historyRef);
   await runTransaction(db, async transaction => {
@@ -113,6 +113,54 @@ export async function checkoutEquipment(input: { equipment: EquipamentoComId; st
   });
 }
 
+export async function checkoutEquipmentBatch(
+  items: { equipment: EquipamentoComId; roomName?: string; student?: string }[],
+  input: { defaultBorrower?: string; email: string; teacherName: string },
+) {
+  if (items.length === 0) return;
+
+  // Respeita o limite de 20 acessos getAfter() por lote das regras do Firestore (8 pares = 17 leituras)
+  for (let offset = 0; offset < items.length; offset += 8) {
+    const batch = writeBatch(db);
+    for (const entry of items.slice(offset, offset + 8)) {
+      const borrower = (
+        entry.student?.trim() ||
+        input.defaultBorrower?.trim() ||
+        input.teacherName.trim() ||
+        input.email
+      ).slice(0, 160);
+
+      const equipmentDocument = doc(equipmentRef, entry.equipment.documentId);
+      const historyDocument = doc(historyRef);
+
+      batch.update(equipmentDocument, {
+        status: 'em_uso',
+        aluno_atual: borrower,
+        hora_retirada: serverTimestamp(),
+        id_historico_atual: historyDocument.id,
+        email_professor_atual: input.email,
+        nome_professor_atual: input.teacherName,
+        atualizado_em: serverTimestamp(),
+      });
+
+      batch.set(historyDocument, {
+        id_registro: historyDocument.id,
+        id_equipamento: equipmentDocument,
+        email_professor: input.email,
+        nome_professor: input.teacherName,
+        nome_aluno: borrower,
+        data_hora_retirada: serverTimestamp(),
+        data_hora_devolucao: null,
+        ocorrencia: '',
+        nome_equipamento: entry.equipment.nome ?? `Notebook ${entry.equipment.numero_patrimonio}`,
+        nome_sala: entry.roomName ?? '',
+        numero_patrimonio: entry.equipment.numero_patrimonio,
+      } satisfies Omit<RegistroHistorico, 'data_hora_retirada'> & { data_hora_retirada: unknown });
+    }
+    await batch.commit();
+  }
+}
+
 export async function correctActiveLoanStudent(input: {
   equipment: EquipamentoComId;
   student: string;
@@ -121,7 +169,7 @@ export async function correctActiveLoanStudent(input: {
   isAdmin: boolean;
 }) {
   const student = input.student.trim();
-  if (!student) throw new Error('Informe o nome correto do aluno.');
+  if (!student) throw new Error('Informe o responsável pelo uso.');
   const equipmentDocument = doc(equipmentRef, input.equipment.documentId);
   await runTransaction(db, async transaction => {
     const current = await transaction.get(equipmentDocument);

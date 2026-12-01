@@ -3,9 +3,9 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View 
 import { Redirect, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
-import { Button, Card, Field, Header, Screen, SheetModal } from '../components/UI';
+import { Button, Card, Field, Header, Screen } from '../components/UI';
 import { QrScannerView } from '../components/QrScannerView';
-import { checkoutEquipment, findEquipmentByQr, returnEquipmentBatch } from '../services/inventory';
+import { checkoutEquipmentBatch, findEquipmentByQr, returnEquipmentBatch } from '../services/inventory';
 import type { EquipamentoComId } from '../types/domain';
 import { colors } from '../theme';
 
@@ -25,9 +25,12 @@ export default function QrScannerRoute() {
   const [lookingUp, setLookingUp] = useState(false);
   const [cameraPaused, setCameraPaused] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const [borrowTarget, setBorrowTarget] = useState<ScannedEquipment | null>(null);
-  const [studentName, setStudentName] = useState('');
-  const [savingBorrow, setSavingBorrow] = useState(false);
+
+  const [borrowQueue, setBorrowQueue] = useState<ScannedEquipment[]>([]);
+  const [borrowers, setBorrowers] = useState<Record<string, string>>({});
+  const [sharedBorrower, setSharedBorrower] = useState('');
+  const [savingBorrowBatch, setSavingBorrowBatch] = useState(false);
+
   const [returnQueue, setReturnQueue] = useState<ScannedEquipment[]>([]);
   const [occurrences, setOccurrences] = useState<Record<string, string>>({});
   const [returningBatch, setReturningBatch] = useState(false);
@@ -52,7 +55,7 @@ export default function QrScannerRoute() {
     if (!trimmed || busyScanRef.current) return;
 
     const now = Date.now();
-    if (!fromManual && lastScanRef.current.value === trimmed && now - lastScanRef.current.time < 2000) {
+    if (!fromManual && lastScanRef.current.value === trimmed && now - lastScanRef.current.time < 1800) {
       return;
     }
 
@@ -63,12 +66,22 @@ export default function QrScannerRoute() {
     try {
       const found = await findEquipmentByQr(trimmed);
       const { equipment, roomName } = found;
-      const label = equipment.nome?.trim() || `Notebook ${equipment.numero_patrimonio}`;
+      const label = equipment.nome?.trim() || `Equipamento ${equipment.numero_patrimonio}`;
 
       if (equipment.status === 'disponível') {
-        setStudentName('');
-        setBorrowTarget(found);
-        setFeedback(null);
+        const alreadyInBorrowQueue = borrowQueue.some(item => item.equipment.documentId === equipment.documentId);
+        if (alreadyInBorrowQueue) {
+          setFeedback({
+            tone: 'warning',
+            text: `${label} já está na lista para empréstimo.`,
+          });
+          return;
+        }
+        setBorrowQueue(current => [...current, found]);
+        setFeedback({
+          tone: 'success',
+          text: `${label} adicionado à lista para empréstimo (${borrowQueue.length + 1}).`,
+        });
         return;
       }
 
@@ -88,8 +101,8 @@ export default function QrScannerRoute() {
         return;
       }
 
-      const alreadyInQueue = returnQueue.some(item => item.equipment.documentId === equipment.documentId);
-      if (alreadyInQueue) {
+      const alreadyInReturnQueue = returnQueue.some(item => item.equipment.documentId === equipment.documentId);
+      if (alreadyInReturnQueue) {
         setFeedback({
           tone: 'warning',
           text: `${label} já foi adicionado à lista de devolução.`,
@@ -114,34 +127,47 @@ export default function QrScannerRoute() {
     }
   }
 
-  async function confirmBorrow() {
-    if (!borrowTarget || !session) return;
-    const borrower = studentName.trim() || session.profile.nome;
-    setSavingBorrow(true);
+  function removeFromBorrowQueue(equipmentId: string) {
+    setBorrowQueue(current => current.filter(item => item.equipment.documentId !== equipmentId));
+  }
+
+  async function confirmBorrowQueue() {
+    if (borrowQueue.length === 0 || !session) return;
+    setSavingBorrowBatch(true);
     try {
-      const { equipment, roomName } = borrowTarget;
-      const label = equipment.nome?.trim() || `Notebook ${equipment.numero_patrimonio}`;
-      await checkoutEquipment({
-        equipment,
-        student: borrower,
-        email: session.profile.email,
-        teacherName: session.profile.nome,
-        roomName,
-      });
-      setBorrowTarget(null);
-      setStudentName('');
+      const count = borrowQueue.length;
+      await checkoutEquipmentBatch(
+        borrowQueue.map(item => ({
+          equipment: item.equipment,
+          roomName: item.roomName,
+          student: borrowers[item.equipment.documentId],
+        })),
+        {
+          defaultBorrower: sharedBorrower,
+          email: session.profile.email,
+          teacherName: session.profile.nome,
+        },
+      );
+      setBorrowQueue([]);
+      setBorrowers({});
+      setSharedBorrower('');
       setFeedback({
         tone: 'success',
-        text: `${label} registrado em uso por ${borrower}! Você pode ler o próximo QR Code.`,
+        text: `${count} ${count === 1 ? 'empréstimo confirmado' : 'empréstimos confirmados'} com sucesso!`,
       });
     } catch (reason) {
-      Alert.alert('Empréstimo não realizado', reason instanceof Error ? reason.message : 'Tente novamente.');
+      Alert.alert(
+        'Empréstimo não concluído',
+        reason instanceof Error
+          ? reason.message
+          : 'Verifique se algum equipamento da lista já foi retirado por outra pessoa e tente novamente.',
+      );
     } finally {
-      setSavingBorrow(false);
+      setSavingBorrowBatch(false);
     }
   }
 
-  function removeFromQueue(equipmentId: string) {
+  function removeFromReturnQueue(equipmentId: string) {
     setReturnQueue(current => current.filter(item => item.equipment.documentId !== equipmentId));
   }
 
@@ -162,7 +188,7 @@ export default function QrScannerRoute() {
       setOccurrences({});
       setFeedback({
         tone: 'success',
-        text: `${count} ${count === 1 ? 'notebook devolvido' : 'notebooks devolvidos'} com sucesso!`,
+        text: `${count} ${count === 1 ? 'equipamento devolvido' : 'equipamentos devolvidos'} com sucesso!`,
       });
     } catch (reason) {
       Alert.alert('Devolução não concluída', reason instanceof Error ? reason.message : 'Tente novamente.');
@@ -171,13 +197,14 @@ export default function QrScannerRoute() {
     }
   }
 
-  const scannerPaused = cameraPaused || borrowTarget !== null || lookingUp || returningBatch;
+  const scannerPaused = cameraPaused || lookingUp || savingBorrowBatch || returningBatch;
+  const fallbackBorrowerLabel = sharedBorrower.trim() || session.profile.nome;
 
   return (
     <Screen>
       <Header
         title="Ler QR Code"
-        subtitle="Empreste ou adicione à lista de devolução"
+        subtitle="Leia vários seguidos para emprestar ou devolver"
         onBack={() => router.back()}
         right={
           <Pressable
@@ -242,45 +269,129 @@ export default function QrScannerRoute() {
             disabled={lookingUp || !manualCode.trim()}
             style={[styles.manualBtn, (lookingUp || !manualCode.trim()) && { opacity: 0.5 }]}
           >
-            <Text style={styles.manualBtnText}>{lookingUp ? 'Buscando…' : 'Buscar'}</Text>
+            <Text style={styles.manualBtnText}>{lookingUp ? 'Buscando…' : 'Adicionar'}</Text>
           </Pressable>
         </View>
       </Card>
 
-      <View style={styles.queueHeader}>
-        <Text style={styles.queueTitle}>Lista de devolução ({returnQueue.length})</Text>
-        {returnQueue.length > 0 ? (
-          <Pressable
-            onPress={() => {
-              setReturnQueue([]);
-              setOccurrences({});
-            }}
-            accessibilityRole="button"
-          >
-            <Text style={styles.clearQueueText}>Limpar lista</Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      {returnQueue.length === 0 ? (
+      {borrowQueue.length === 0 && returnQueue.length === 0 ? (
         <Card style={styles.emptyQueue}>
           <Ionicons name="qr-code-outline" size={30} color={colors.muted} />
-          <Text style={styles.emptyTitle}>Como usar a câmera</Text>
+          <Text style={styles.emptyTitle}>Leitura rápida em sequência</Text>
           <Text style={styles.emptyText}>
-            • Equipamento disponível: abre na hora para confirmar o empréstimo (com ou sem nome).{'\n'}
-            • Equipamento em uso por você: entra nesta lista para registrar ocorrências e devolver tudo de uma vez.
+            • Aponte a câmera para quantos equipamentos quiser sem parar.{'\n'}
+            • Disponíveis entram na Lista para empréstimo (você preenche os nomes depois ou confirma direto no seu nome).{'\n'}
+            • Em uso por você entram na Lista de devolução.
           </Text>
         </Card>
-      ) : (
-        <>
-          {returnQueue.map(({ equipment, roomName }) => {
-            const label = equipment.nome?.trim() || `Notebook ${equipment.numero_patrimonio}`;
+      ) : null}
+
+      {/* Lista para Empréstimo */}
+      {borrowQueue.length > 0 ? (
+        <View style={styles.queueSection}>
+          <View style={styles.queueHeader}>
+            <View style={styles.queueHeadingRow}>
+              <View style={[styles.queueDot, { backgroundColor: colors.blue }]} />
+              <Text style={styles.queueTitle}>Lista para empréstimo ({borrowQueue.length})</Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                setBorrowQueue([]);
+                setBorrowers({});
+                setSharedBorrower('');
+              }}
+              accessibilityRole="button"
+            >
+              <Text style={styles.clearQueueText}>Limpar lista</Text>
+            </Pressable>
+          </View>
+
+          {borrowQueue.length > 1 ? (
+            <Card style={styles.sharedBorrowerCard}>
+              <Field
+                label="Mesmo responsável para todos os vazios (opcional)"
+                placeholder={`Padrão se vazio: ${session.profile.nome}`}
+                value={sharedBorrower}
+                onChangeText={setSharedBorrower}
+                autoCapitalize="words"
+              />
+            </Card>
+          ) : null}
+
+          {borrowQueue.map(({ equipment, roomName }, index) => {
+            const label = equipment.nome?.trim() || `Equipamento ${equipment.numero_patrimonio}`;
             return (
-              <Card key={equipment.documentId} style={styles.returnItem}>
-                <View style={styles.returnTop}>
+              <Card key={equipment.documentId} style={styles.queueItem}>
+                <View style={styles.itemTop}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.returnName}>{label}</Text>
-                    <Text style={styles.returnMeta}>
+                    <Text style={styles.itemName}>
+                      {index + 1}. {label}
+                    </Text>
+                    <Text style={styles.itemMeta}>
+                      {roomName ? `${roomName} · ` : ''}Patrimônio: {equipment.numero_patrimonio}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => removeFromBorrowQueue(equipment.documentId)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remover ${label} da lista de empréstimo`}
+                    style={styles.removeButton}
+                  >
+                    <Ionicons name="close-circle-outline" size={18} color={colors.red} />
+                    <Text style={styles.removeButtonText}>Remover</Text>
+                  </Pressable>
+                </View>
+                <Field
+                  label="Em uso por (opcional)"
+                  placeholder={`Padrão: ${fallbackBorrowerLabel}`}
+                  value={borrowers[equipment.documentId] ?? ''}
+                  onChangeText={value =>
+                    setBorrowers(current => ({ ...current, [equipment.documentId]: value }))
+                  }
+                  autoCapitalize="words"
+                />
+              </Card>
+            );
+          })}
+
+          <Button
+            title={`Confirmar empréstimos (${borrowQueue.length})`}
+            icon="checkmark-circle-outline"
+            loading={savingBorrowBatch}
+            onPress={() => void confirmBorrowQueue()}
+          />
+        </View>
+      ) : null}
+
+      {/* Lista de Devolução */}
+      {returnQueue.length > 0 ? (
+        <View style={styles.queueSection}>
+          <View style={styles.queueHeader}>
+            <View style={styles.queueHeadingRow}>
+              <View style={[styles.queueDot, { backgroundColor: colors.orange }]} />
+              <Text style={styles.queueTitle}>Lista de devolução ({returnQueue.length})</Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                setReturnQueue([]);
+                setOccurrences({});
+              }}
+              accessibilityRole="button"
+            >
+              <Text style={styles.clearQueueText}>Limpar lista</Text>
+            </Pressable>
+          </View>
+
+          {returnQueue.map(({ equipment, roomName }, index) => {
+            const label = equipment.nome?.trim() || `Equipamento ${equipment.numero_patrimonio}`;
+            return (
+              <Card key={equipment.documentId} style={styles.queueItem}>
+                <View style={styles.itemTop}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.itemName}>
+                      {index + 1}. {label}
+                    </Text>
+                    <Text style={styles.itemMeta}>
                       {roomName ? `${roomName} · ` : ''}Patrimônio: {equipment.numero_patrimonio}
                     </Text>
                     <Text style={styles.returnStudent}>
@@ -289,7 +400,7 @@ export default function QrScannerRoute() {
                     </Text>
                   </View>
                   <Pressable
-                    onPress={() => removeFromQueue(equipment.documentId)}
+                    onPress={() => removeFromReturnQueue(equipment.documentId)}
                     accessibilityRole="button"
                     accessibilityLabel={`Remover ${label} da lista de devolução`}
                     style={styles.removeButton}
@@ -309,70 +420,15 @@ export default function QrScannerRoute() {
               </Card>
             );
           })}
+
           <Button
-            title={`Devolver notebooks (${returnQueue.length})`}
+            title={`Devolver equipamentos (${returnQueue.length})`}
             icon="return-down-back-outline"
             loading={returningBatch}
             onPress={() => void confirmReturnQueue()}
           />
-        </>
-      )}
-
-      <SheetModal
-        visible={borrowTarget !== null}
-        title="Emprestar via QR Code"
-        onClose={() => {
-          if (!savingBorrow) {
-            setBorrowTarget(null);
-            setStudentName('');
-          }
-        }}
-        footer={
-          <View style={styles.modalActions}>
-            <Button
-              title="Cancelar"
-              variant="secondary"
-              disabled={savingBorrow}
-              onPress={() => {
-                setBorrowTarget(null);
-                setStudentName('');
-              }}
-              style={styles.modalActionButton}
-            />
-            <Button
-              title="Confirmar empréstimo"
-              icon="checkmark"
-              loading={savingBorrow}
-              onPress={() => void confirmBorrow()}
-              style={styles.modalActionButton}
-            />
-          </View>
-        }
-      >
-        {borrowTarget ? (
-          <>
-            <Card style={styles.scannedSummary}>
-              <Text style={styles.scannedRoom}>{borrowTarget.roomName || 'Sem sala'}</Text>
-              <Text style={styles.scannedName}>
-                {borrowTarget.equipment.nome ?? `Notebook ${borrowTarget.equipment.numero_patrimonio}`}
-              </Text>
-              <Text style={styles.scannedMeta}>
-                Patrimônio: {borrowTarget.equipment.numero_patrimonio}
-                {borrowTarget.equipment.numero_serie ? ` · Série: ${borrowTarget.equipment.numero_serie}` : ''}
-              </Text>
-            </Card>
-            <Field
-              label="Em uso por (opcional)"
-              placeholder={`Deixe vazio p/ ${session.profile.nome}`}
-              value={studentName}
-              onChangeText={setStudentName}
-              autoCapitalize="words"
-              returnKeyType="done"
-              onSubmitEditing={() => void confirmBorrow()}
-            />
-          </>
-        ) : null}
-      </SheetModal>
+        </View>
+      ) : null}
     </Screen>
   );
 }
@@ -417,16 +473,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   manualBtnText: { color: colors.white, fontSize: 13, fontWeight: '800' },
-  queueHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 },
+  queueSection: { gap: 11, marginTop: 4 },
+  queueHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  queueHeadingRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  queueDot: { width: 10, height: 10, borderRadius: 5 },
   queueTitle: { color: colors.ink, fontSize: 16, fontWeight: '800' },
   clearQueueText: { color: colors.red, fontSize: 12, fontWeight: '700' },
+  sharedBorrowerCard: { padding: 13, backgroundColor: '#F5F8FF', borderColor: '#D9E5FF' },
   emptyQueue: { alignItems: 'center', paddingVertical: 22, gap: 8 },
   emptyTitle: { color: colors.ink, fontSize: 14, fontWeight: '800' },
   emptyText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
-  returnItem: { padding: 13, gap: 11 },
-  returnTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  returnName: { color: colors.ink, fontSize: 14, fontWeight: '800' },
-  returnMeta: { color: colors.muted, fontSize: 11, marginTop: 2 },
+  queueItem: { padding: 13, gap: 11 },
+  itemTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  itemName: { color: colors.ink, fontSize: 14, fontWeight: '800' },
+  itemMeta: { color: colors.muted, fontSize: 11, marginTop: 2 },
   returnStudent: { color: colors.orange, fontSize: 12, fontWeight: '700', marginTop: 4 },
   removeButton: {
     flexDirection: 'row',
@@ -438,10 +498,4 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   removeButtonText: { color: colors.red, fontSize: 11, fontWeight: '700' },
-  scannedSummary: { padding: 13, gap: 4, backgroundColor: '#F5F8FF', borderColor: '#D9E5FF' },
-  scannedRoom: { color: colors.blue, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
-  scannedName: { color: colors.ink, fontSize: 16, fontWeight: '800' },
-  scannedMeta: { color: colors.muted, fontSize: 12 },
-  modalActions: { flexDirection: 'row', gap: 9 },
-  modalActionButton: { flex: 1 },
 });
