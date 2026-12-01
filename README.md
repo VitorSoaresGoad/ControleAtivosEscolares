@@ -189,3 +189,13 @@ A build de produção é apenas o pacote; a publicação na loja é uma etapa se
 - Web: usa o cliente Firebase Web e requer as variáveis do `.env`.
 - iOS: ainda requer registrar a aplicação iOS no Firebase e fornecer `GoogleService-Info.plist`.
 - Produção: falta encerrar os testes, revisar/publicar as regras Firestore restritivas e decidir a distribuição do app.
+
+## Autor e Licença
+
+**Autor:** Vitor Luiz Soares da Silva ([@VitorSoaresGoad](https://github.com/VitorSoaresGoad))
+
+Este projeto é distribuído sob a licença **[PolyForm Noncommercial License 1.0.0](./LICENSE)**:
+
+- **Permitido:** uso, estudo, adaptação e modificação exclusivamente para fins **não comerciais** (incluindo escolas públicas, instituições de ensino e pesquisa acadêmica).
+- **Obrigatório:** manter os créditos de autoria para **Vitor Luiz Soares da Silva** e o aviso de licença em qualquer cópia ou versão modificada.
+- **Proibido:** venda, cobrança de assinatura/serviço ou qualquer exploração comercial deste software (ou de versões derivadas) sem autorização prévia e por escrito do autor.

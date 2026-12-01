@@ -1,6 +1,8 @@
 {
   "name": "gestao-equipamentos",
   "version": "1.0.0",
+  "author": "Vitor Luiz Soares da Silva",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
