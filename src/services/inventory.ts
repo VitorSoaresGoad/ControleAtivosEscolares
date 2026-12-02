@@ -4,7 +4,7 @@ import {
 } from './firestore';
 import { db } from './firebase';
 import { parseEquipmentQrValue } from './qr';
-import type { Carrinho, CarrinhoResumo, CorEtiqueta, Equipamento, EquipamentoComId, ModeloEtiqueta, RegistroHistorico, StatusEquipamento } from '../types/domain';
+import type { AvariaAtiva, Carrinho, CarrinhoResumo, CorEtiqueta, Equipamento, EquipamentoComId, ModeloEtiqueta, RegistroHistorico, StatusEquipamento } from '../types/domain';
 
 const cartsRef = collection(db, 'carrinhos');
 const equipmentRef = collection(db, 'equipamentos');
@@ -228,6 +228,98 @@ export async function editOccurrence(input: {
   });
 }
 
+export function getActiveEquipmentIssues(equipment: Partial<Equipamento>): AvariaAtiva[] {
+  if (Array.isArray(equipment.avarias_ativas)) {
+    return equipment.avarias_ativas;
+  }
+  const legacyText = equipment.ultima_ocorrencia?.trim() ?? '';
+  if (!legacyText) return [];
+  const legacyDate = equipment.ultima_ocorrencia_em?.toDate?.()?.toISOString() ?? '';
+  return [
+    {
+      id: 'legacy-initial',
+      texto: legacyText,
+      autor_email: equipment.ultima_ocorrencia_email ?? '',
+      autor_nome: equipment.ultima_ocorrencia_email ?? 'Registro anterior',
+      criada_em: legacyDate,
+    },
+  ];
+}
+
+function appendEquipmentIssueList(
+  equipment: Partial<Equipamento>,
+  issue: { texto: string; autorEmail: string; autorName: string },
+): AvariaAtiva[] {
+  const existing = getActiveEquipmentIssues(equipment);
+  if (existing.length >= 30) {
+    throw new Error('Este equipamento já possui 30 avarias abertas. Peça à T.I. para revisar e limpar as concluídas.');
+  }
+  const newItem: AvariaAtiva = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    texto: issue.texto.trim().slice(0, 1000),
+    autor_email: issue.autorEmail,
+    autor_nome: issue.autorName.trim() || issue.autorEmail,
+    criada_em: new Date().toISOString(),
+  };
+  return [...existing, newItem];
+}
+
+export async function addEquipmentIssue(input: {
+  equipment: EquipamentoComId;
+  text: string;
+  actorEmail: string;
+  actorName: string;
+}) {
+  const cleanText = input.text.trim().slice(0, 1000);
+  if (!cleanText) throw new Error('Descreva o problema ou observação do equipamento.');
+  const target = doc(equipmentRef, input.equipment.documentId);
+  await runTransaction(db, async transaction => {
+    const snap = await transaction.get(target);
+    if (!snap.exists()) throw new Error('Equipamento não encontrado.');
+    const data = snap.data() as Equipamento;
+    const nextIssues = appendEquipmentIssueList(data, {
+      texto: cleanText,
+      autorEmail: input.actorEmail,
+      autorName: input.actorName,
+    });
+    transaction.update(target, {
+      avarias_ativas: nextIssues,
+      ultima_ocorrencia: cleanText,
+      ultima_ocorrencia_em: serverTimestamp(),
+      ultima_ocorrencia_email: input.actorEmail,
+      ultima_ocorrencia_historico_id: null,
+      atualizado_em: serverTimestamp(),
+    });
+  });
+}
+
+export async function resolveEquipmentIssue(equipmentId: string, issueId: string) {
+  const target = doc(equipmentRef, equipmentId);
+  await runTransaction(db, async transaction => {
+    const snap = await transaction.get(target);
+    if (!snap.exists()) throw new Error('Equipamento não encontrado.');
+    const data = snap.data() as Equipamento;
+    const remaining = getActiveEquipmentIssues(data).filter(item => item.id !== issueId);
+    const latest = remaining.at(-1);
+    transaction.update(target, {
+      avarias_ativas: remaining,
+      ultima_ocorrencia: latest?.texto ?? '',
+      ultima_ocorrencia_historico_id: null,
+      atualizado_em: serverTimestamp(),
+    });
+  });
+}
+
+export async function clearAllEquipmentIssues(equipmentId: string) {
+  const target = doc(equipmentRef, equipmentId);
+  await updateDoc(target, {
+    avarias_ativas: [],
+    ultima_ocorrencia: '',
+    ultima_ocorrencia_historico_id: null,
+    atualizado_em: serverTimestamp(),
+  });
+}
+
 export async function returnSingleEquipment(input: {
   equipment: EquipamentoComId;
   actorEmail: string;
@@ -236,7 +328,7 @@ export async function returnSingleEquipment(input: {
   occurrence?: string;
   sendToMaintenance: boolean;
 }) {
-  const occurrence = input.occurrence?.trim() ?? '';
+  const occurrence = (input.occurrence?.trim() ?? '').slice(0, 1000);
   if (input.sendToMaintenance && !input.isAdmin) {
     throw new Error('Somente o Administrador pode encaminhar um notebook para manutenção.');
   }
@@ -265,16 +357,43 @@ export async function returnSingleEquipment(input: {
     const newStatus: StatusEquipamento = input.sendToMaintenance ? 'em_manutencao' : 'disponível';
 
     transaction.update(historyDocument, {
-      data_hora_devolucao: serverTimestamp(), ocorrencia: combinedOccurrence,
+      data_hora_devolucao: serverTimestamp(),
+      ocorrencia: combinedOccurrence,
       ocorrencia_criada_por: details ? input.actorEmail : history.ocorrencia_criada_por ?? '',
       ocorrencia_criada_por_nome: details ? input.actorName : history.ocorrencia_criada_por_nome ?? '',
     });
-    transaction.update(equipmentDocument, {
-      status: newStatus, aluno_atual: '', hora_retirada: null, id_historico_atual: null,
-      email_professor_atual: null, nome_professor_atual: null, atualizado_em: serverTimestamp(),
-      ultima_ocorrencia: details, ultima_ocorrencia_em: serverTimestamp(), ultima_ocorrencia_email: input.actorEmail,
-      ultima_ocorrencia_historico_id: details ? historyDocument.id : null,
-    });
+
+    if (details) {
+      const nextIssues = appendEquipmentIssueList(equipment, {
+        texto: occurrence,
+        autorEmail: input.actorEmail,
+        autorName: input.actorName,
+      });
+      transaction.update(equipmentDocument, {
+        status: newStatus,
+        aluno_atual: '',
+        hora_retirada: null,
+        id_historico_atual: null,
+        email_professor_atual: null,
+        nome_professor_atual: null,
+        atualizado_em: serverTimestamp(),
+        avarias_ativas: nextIssues,
+        ultima_ocorrencia: details,
+        ultima_ocorrencia_em: serverTimestamp(),
+        ultima_ocorrencia_email: input.actorEmail,
+        ultima_ocorrencia_historico_id: historyDocument.id,
+      });
+    } else {
+      transaction.update(equipmentDocument, {
+        status: newStatus,
+        aluno_atual: '',
+        hora_retirada: null,
+        id_historico_atual: null,
+        email_professor_atual: null,
+        nome_professor_atual: null,
+        atualizado_em: serverTimestamp(),
+      });
+    }
   });
 }
 
@@ -293,22 +412,51 @@ export async function returnEquipmentBatch(items: EquipamentoComId[], input: { o
       const equipmentDocument = doc(equipmentRef, equipment.documentId);
       const currentHistoryId = equipment.id_historico_atual;
       if (!currentHistoryId) continue;
-      const occurrence = input.occurrenceById[equipment.documentId]?.trim() ?? '';
-      const historyPayload: Record<string, unknown> = {
-        data_hora_devolucao: serverTimestamp(),
-        ocorrencia: occurrence,
-        ocorrencia_criada_por: occurrence ? input.email : '',
-      };
-      if (input.teacherName !== undefined) {
-        historyPayload.ocorrencia_criada_por_nome = occurrence ? input.teacherName : '';
+      const occurrence = (input.occurrenceById[equipment.documentId]?.trim() ?? '').slice(0, 1000);
+
+      if (occurrence) {
+        const nextIssues = appendEquipmentIssueList(equipment, {
+          texto: occurrence,
+          autorEmail: input.email,
+          autorName: input.teacherName || input.email,
+        });
+        const historyPayload: Record<string, unknown> = {
+          data_hora_devolucao: serverTimestamp(),
+          ocorrencia: occurrence,
+          ocorrencia_criada_por: input.email,
+        };
+        if (input.teacherName !== undefined) {
+          historyPayload.ocorrencia_criada_por_nome = input.teacherName;
+        }
+        batch.update(doc(historyRef, currentHistoryId), historyPayload);
+        batch.update(equipmentDocument, {
+          status: 'disponível',
+          aluno_atual: '',
+          hora_retirada: null,
+          id_historico_atual: null,
+          email_professor_atual: null,
+          nome_professor_atual: null,
+          atualizado_em: serverTimestamp(),
+          avarias_ativas: nextIssues,
+          ultima_ocorrencia: occurrence,
+          ultima_ocorrencia_em: serverTimestamp(),
+          ultima_ocorrencia_email: input.email,
+          ultima_ocorrencia_historico_id: currentHistoryId,
+        });
+      } else {
+        batch.update(doc(historyRef, currentHistoryId), {
+          data_hora_devolucao: serverTimestamp(),
+        });
+        batch.update(equipmentDocument, {
+          status: 'disponível',
+          aluno_atual: '',
+          hora_retirada: null,
+          id_historico_atual: null,
+          email_professor_atual: null,
+          nome_professor_atual: null,
+          atualizado_em: serverTimestamp(),
+        });
       }
-      batch.update(doc(historyRef, currentHistoryId), historyPayload);
-      batch.update(equipmentDocument, {
-        status: 'disponível', aluno_atual: '', hora_retirada: null, id_historico_atual: null,
-        email_professor_atual: null, nome_professor_atual: null, atualizado_em: serverTimestamp(),
-        ultima_ocorrencia: occurrence, ultima_ocorrencia_em: serverTimestamp(), ultima_ocorrencia_email: input.email,
-        ultima_ocorrencia_historico_id: occurrence ? currentHistoryId ?? null : null,
-      });
     }
     await batch.commit();
   }
@@ -391,20 +539,31 @@ export async function deleteEquipment(equipment: EquipamentoComId) {
   await deleteDoc(doc(equipmentRef, equipment.documentId));
 }
 
-export async function changeEquipmentStatus(equipment: EquipamentoComId, status: StatusEquipamento) {
+export async function changeEquipmentStatus(equipment: EquipamentoComId, status: StatusEquipamento, clearIssues = false) {
   const target = doc(equipmentRef, equipment.documentId);
   await runTransaction(db, async transaction => {
     const current = await transaction.get(target);
     if (!current.exists()) throw new Error('Equipamento não encontrado.');
     if (current.data().status === 'em_uso' && status === 'em_manutencao') throw new Error('Finalize o uso com a devolução forçada antes de enviar para manutenção.');
-    transaction.update(target, { status, atualizado_em: serverTimestamp() });
+    if (clearIssues) {
+      transaction.update(target, {
+        status,
+        avarias_ativas: [],
+        ultima_ocorrencia: '',
+        ultima_ocorrencia_historico_id: null,
+        atualizado_em: serverTimestamp(),
+      });
+    } else {
+      transaction.update(target, { status, atualizado_em: serverTimestamp() });
+    }
   });
 }
 
 export async function forceReturn(equipment: EquipamentoComId, adminEmail: string, adminName: string, occurrence = '') {
   const currentHistoryId = equipment.id_historico_atual;
   if (!currentHistoryId) throw new Error('Não foi encontrado o registro de empréstimo aberto deste equipamento.');
-  const finalOccurrence = `Devolução forçada pela T.I. (${adminName}, ${adminEmail})${occurrence ? `: ${occurrence}` : ''}`;
+  const cleanNote = occurrence.trim().slice(0, 1000);
+  const finalOccurrence = `Devolução forçada pela T.I. (${adminName}, ${adminEmail})${cleanNote ? `: ${cleanNote}` : ''}`;
   const batch = writeBatch(db);
   batch.update(doc(historyRef, currentHistoryId), {
     data_hora_devolucao: serverTimestamp(),
@@ -412,12 +571,37 @@ export async function forceReturn(equipment: EquipamentoComId, adminEmail: strin
     ocorrencia_criada_por: adminEmail,
     ocorrencia_criada_por_nome: adminName,
   });
-  batch.update(doc(equipmentRef, equipment.documentId), {
-    status: 'disponível', aluno_atual: '', hora_retirada: null, id_historico_atual: null,
-    email_professor_atual: null, nome_professor_atual: null, atualizado_em: serverTimestamp(),
-    ultima_ocorrencia: finalOccurrence, ultima_ocorrencia_em: serverTimestamp(), ultima_ocorrencia_email: adminEmail,
-    ultima_ocorrencia_historico_id: currentHistoryId,
-  });
+  if (cleanNote) {
+    const nextIssues = appendEquipmentIssueList(equipment, {
+      texto: cleanNote,
+      autorEmail: adminEmail,
+      autorName: adminName,
+    });
+    batch.update(doc(equipmentRef, equipment.documentId), {
+      status: 'disponível',
+      aluno_atual: '',
+      hora_retirada: null,
+      id_historico_atual: null,
+      email_professor_atual: null,
+      nome_professor_atual: null,
+      atualizado_em: serverTimestamp(),
+      avarias_ativas: nextIssues,
+      ultima_ocorrencia: cleanNote,
+      ultima_ocorrencia_em: serverTimestamp(),
+      ultima_ocorrencia_email: adminEmail,
+      ultima_ocorrencia_historico_id: currentHistoryId,
+    });
+  } else {
+    batch.update(doc(equipmentRef, equipment.documentId), {
+      status: 'disponível',
+      aluno_atual: '',
+      hora_retirada: null,
+      id_historico_atual: null,
+      email_professor_atual: null,
+      nome_professor_atual: null,
+      atualizado_em: serverTimestamp(),
+    });
+  }
   await batch.commit();
 }
 

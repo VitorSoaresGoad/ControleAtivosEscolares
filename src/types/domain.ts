@@ -26,6 +26,14 @@ export interface Carrinho {
   criado_em?: Timestamp;
 }
 
+export interface AvariaAtiva {
+  id: string;
+  texto: string;
+  autor_email: string;
+  autor_nome: string;
+  criada_em: string;
+}
+
 export interface Equipamento {
   id_equipamento: string;
   id_carrinho: DocumentReference;
@@ -38,6 +46,7 @@ export interface Equipamento {
   id_historico_atual?: string | null;
   email_professor_atual?: string | null;
   nome_professor_atual?: string | null;
+  avarias_ativas?: AvariaAtiva[];
   ultima_ocorrencia?: string;
   ultima_ocorrencia_em?: Timestamp;
   ultima_ocorrencia_email?: string;

@@ -1,8 +1,98 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: usuarios_autorizados
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - email: string (required, lowercase email <= 254 chars) - institutional Microsoft account email
+//   - nome: string (required, 1..120 chars) - display name of authorized staff member
+//   - perfil: string (required, 'admin' | 'professor') - RBAC role
+//
+// Collection: carrinhos
+// Document ID: {cartId}
+// Fields:
+//   - id_carrinho: string (required) - cart/room identifier
+//   - nome_sala: string (required) - room or cart name
+//   - capacidade_total: number (required, >= 0) - equipment capacity
+//   - modelo_etiqueta: string (optional, 'notebook' | 'tablet')
+//   - letra_etiqueta: string (optional, <= 4 chars)
+//   - cor_etiqueta: string (optional)
+//   - ativo: bool (optional)
+//   - criado_em: timestamp (optional, immutable)
+//
+// Collection: equipamentos
+// Document ID: {equipmentId}
+// Fields:
+//   - id_equipamento: string (required, immutable for teachers)
+//   - id_carrinho: path / DocumentReference (required, immutable for teachers)
+//   - numero_patrimonio: string (required, immutable for teachers)
+//   - nome: string (optional, immutable for teachers)
+//   - numero_serie: string (optional, immutable for teachers)
+//   - status: string (required, 'disponível' | 'em_uso' | 'em_manutencao')
+//   - aluno_atual: string (required, 0..160 chars)
+//   - hora_retirada: timestamp | null (required)
+//   - id_historico_atual: string | null (optional)
+//   - email_professor_atual: string | null (optional)
+//   - nome_professor_atual: string | null (optional, <= 200 chars)
+//   - avarias_ativas: list<map> (optional, <= 30 items; cumulative active defects, cleared only by admin)
+//       Each item map: { id: string, texto: string, autor_email: string, autor_nome: string, criada_em: string }
+//   - ultima_ocorrencia: string (optional, <= 5000 chars; <= 1000 chars on new issue/return)
+//   - ultima_ocorrencia_em: timestamp (optional)
+//   - ultima_ocorrencia_email: string (optional)
+//   - ultima_ocorrencia_historico_id: string | null (optional)
+//   - ultima_ocorrencia_editada_em: timestamp (optional)
+//   - ultima_ocorrencia_editada_por: string (optional)
+//   - criado_em: timestamp (optional, immutable)
+//   - atualizado_em: timestamp (optional)
+//
+// Collection: historico
+// Document ID: {recordId}
+// Fields:
+//   - id_registro: string (required, immutable, == recordId)
+//   - id_equipamento: path / DocumentReference (required, immutable)
+//   - email_professor: string (required, immutable, == signedInEmail())
+//   - nome_professor: string (required on create, immutable, <= 200 chars)
+//   - nome_aluno: string (required, 1..160 chars)
+//   - data_hora_retirada: timestamp (required, immutable, == request.time on create)
+//   - data_hora_devolucao: timestamp | null (required, null on create, == request.time on return)
+//   - ocorrencia: string (required, <= 5000 chars)
+//   - ocorrencia_criada_por: string (optional)
+//   - ocorrencia_criada_por_nome: string (optional, <= 200 chars)
+//   - ocorrencia_editada_em: timestamp (optional)
+//   - ocorrencia_editada_por: string (optional)
+//   - ocorrencia_editada_por_nome: string (optional, <= 200 chars)
+//   - nome_equipamento: string (required on create, immutable, <= 200 chars)
+//   - nome_sala: string (required on create, immutable, <= 200 chars)
+//   - numero_patrimonio: string (required on create, immutable, <= 120 chars)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Default deny for all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Authentication & RBAC Helpers
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
     function microsoftSignedIn() {
-      return request.auth != null
+      return isAuthenticated()
         && request.auth.token.email is string
         && request.auth.token.firebase.sign_in_provider == 'microsoft.com';
     }
@@ -31,6 +121,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/historico/$(recordId);
     }
 
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
     function validAuthorizedUserDocument(uid) {
       return request.resource.data.keys().hasAll(['email', 'nome', 'perfil'])
         && request.resource.data.keys().hasOnly(['email', 'nome', 'perfil'])
@@ -43,6 +137,71 @@ service cloud.firestore {
         && request.resource.data.nome.size() <= 120
         && request.resource.data.perfil in ['admin', 'professor']
         && (uid != request.auth.uid || request.resource.data.perfil == 'admin');
+    }
+
+    function validIssueItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'texto', 'autor_email', 'autor_nome', 'criada_em'])
+        && item.keys().hasOnly(['id', 'texto', 'autor_email', 'autor_nome', 'criada_em'])
+        && item.id is string
+        && item.id.size() > 0
+        && item.id.size() <= 80
+        && item.texto is string
+        && item.texto.size() > 0
+        && item.texto.size() <= 5000
+        && item.autor_email is string
+        && item.autor_email.size() <= 254
+        && item.autor_nome is string
+        && item.autor_nome.size() <= 254
+        && item.criada_em is string
+        && item.criada_em.size() <= 64;
+    }
+
+    function validNewIssueItem(item) {
+      return validIssueItem(item)
+        && item.texto.size() <= 1000
+        && item.autor_email.lower() == signedInEmail()
+        && item.autor_nome.size() > 0
+        && item.criada_em.size() > 0;
+    }
+
+    function validLegacyMigratedIssueItem(item) {
+      return validIssueItem(item)
+        && 'ultima_ocorrencia' in resource.data
+        && resource.data.ultima_ocorrencia is string
+        && resource.data.ultima_ocorrencia.trim() != ''
+        && item.id == 'legacy-initial'
+        && (item.texto == resource.data.ultima_ocorrencia
+          || item.texto == resource.data.ultima_ocorrencia.trim())
+        && (('ultima_ocorrencia_email' in resource.data
+              && resource.data.ultima_ocorrencia_email is string
+              && item.autor_email == resource.data.ultima_ocorrencia_email)
+          || ((!('ultima_ocorrencia_email' in resource.data)
+                || resource.data.ultima_ocorrencia_email == null)
+              && item.autor_email == ''));
+    }
+
+    function preservesExistingIssues(existingIssues, nextIssues) {
+      let count = existingIssues.size();
+      return nextIssues.size() == count + 1
+        && (count == 0 || nextIssues[0:count] == existingIssues);
+    }
+
+    function validAppendedEquipmentIssues(nextIssues) {
+      return nextIssues is list
+        && nextIssues.size() >= 1
+        && nextIssues.size() <= 30
+        && validNewIssueItem(nextIssues[nextIssues.size() - 1])
+        && (('avarias_ativas' in resource.data
+              && resource.data.avarias_ativas is list
+              && preservesExistingIssues(resource.data.avarias_ativas, nextIssues))
+          || ((!('avarias_ativas' in resource.data) || !(resource.data.avarias_ativas is list))
+              && ((nextIssues.size() == 1
+                    && (!('ultima_ocorrencia' in resource.data)
+                      || !(resource.data.ultima_ocorrencia is string)
+                      || resource.data.ultima_ocorrencia.trim() == ''))
+                || (nextIssues.size() == 2
+                    && validLegacyMigratedIssueItem(nextIssues[0])))));
     }
 
     function teacherCheckout(equipmentId) {
@@ -58,10 +217,12 @@ service cloud.firestore {
         && request.resource.data.aluno_atual.size() <= 160
         && recordId is string
         && recordId.size() > 0
+        && recordId.size() <= 128
         && request.resource.data.hora_retirada == request.time
         && request.resource.data.atualizado_em == request.time
         && request.resource.data.email_professor_atual == signedInEmail()
         && request.resource.data.nome_professor_atual is string
+        && request.resource.data.nome_professor_atual.size() <= 200
         && existsAfter(historyPath(recordId))
         && getAfter(historyPath(recordId)).data.id_registro == recordId
         && getAfter(historyPath(recordId)).data.id_equipamento == /databases/$(database)/documents/equipamentos/$(equipmentId)
@@ -77,7 +238,9 @@ service cloud.firestore {
         && request.resource.data.status == 'em_uso'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['aluno_atual', 'atualizado_em'])
         && resource.data.email_professor_atual == signedInEmail()
+        && 'id_historico_atual' in resource.data
         && recordId is string
+        && recordId.size() > 0
         && request.resource.data.aluno_atual is string
         && request.resource.data.aluno_atual.size() > 0
         && request.resource.data.aluno_atual.size() <= 160
@@ -91,42 +254,98 @@ service cloud.firestore {
 
     function teacherReturnsEquipment(equipmentId) {
       let recordId = resource.data.id_historico_atual;
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
       return resource.data.status == 'em_uso'
         && request.resource.data.status == 'disponível'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'aluno_atual', 'hora_retirada', 'id_historico_atual',
-          'email_professor_atual', 'nome_professor_atual', 'atualizado_em',
-          'ultima_ocorrencia', 'ultima_ocorrencia_em', 'ultima_ocorrencia_email',
-          'ultima_ocorrencia_historico_id'
-        ])
         && resource.data.email_professor_atual == signedInEmail()
+        && 'id_historico_atual' in resource.data
         && recordId is string
+        && recordId.size() > 0
         && request.resource.data.aluno_atual == ''
         && request.resource.data.hora_retirada == null
         && request.resource.data.id_historico_atual == null
         && request.resource.data.email_professor_atual == null
         && request.resource.data.nome_professor_atual == null
         && request.resource.data.atualizado_em == request.time
-        && request.resource.data.ultima_ocorrencia is string
-        && request.resource.data.ultima_ocorrencia_em == request.time
-        && request.resource.data.ultima_ocorrencia_email == signedInEmail()
         && existsAfter(historyPath(recordId))
         && getAfter(historyPath(recordId)).data.id_equipamento == /databases/$(database)/documents/equipamentos/$(equipmentId)
         && getAfter(historyPath(recordId)).data.email_professor == signedInEmail()
         && getAfter(historyPath(recordId)).data.data_hora_devolucao == request.time
-        && ((request.resource.data.ultima_ocorrencia_historico_id == recordId
-              && getAfter(historyPath(recordId)).data.ocorrencia_criada_por == signedInEmail())
-          || (request.resource.data.ultima_ocorrencia_historico_id == null
-              && request.resource.data.ultima_ocorrencia == ''));
+        && (
+          // Caso A1: Devolução sem nova ocorrência (preserva avarias_ativas e ultima_ocorrencia* existentes)
+          changed.hasOnly([
+            'status', 'aluno_atual', 'hora_retirada', 'id_historico_atual',
+            'email_professor_atual', 'nome_professor_atual', 'atualizado_em'
+          ])
+          // Caso A2: Compatibilidade retroativa para cliente anterior sem nova ocorrência (sem tocar em avarias_ativas)
+          || (changed.hasOnly([
+              'status', 'aluno_atual', 'hora_retirada', 'id_historico_atual',
+              'email_professor_atual', 'nome_professor_atual', 'atualizado_em',
+              'ultima_ocorrencia', 'ultima_ocorrencia_em', 'ultima_ocorrencia_email',
+              'ultima_ocorrencia_historico_id'
+            ])
+            && request.resource.data.keys().hasAll([
+              'ultima_ocorrencia', 'ultima_ocorrencia_em', 'ultima_ocorrencia_email',
+              'ultima_ocorrencia_historico_id'
+            ])
+            && request.resource.data.ultima_ocorrencia == ''
+            && request.resource.data.ultima_ocorrencia_em == request.time
+            && request.resource.data.ultima_ocorrencia_email == signedInEmail()
+            && request.resource.data.ultima_ocorrencia_historico_id == null)
+          // Caso B: Devolução com nova ocorrência (acumula em avarias_ativas sem apagar defeitos anteriores)
+          || (changed.hasOnly([
+              'status', 'aluno_atual', 'hora_retirada', 'id_historico_atual',
+              'email_professor_atual', 'nome_professor_atual', 'atualizado_em',
+              'avarias_ativas', 'ultima_ocorrencia', 'ultima_ocorrencia_em',
+              'ultima_ocorrencia_email', 'ultima_ocorrencia_historico_id'
+            ])
+            && request.resource.data.keys().hasAll([
+              'avarias_ativas', 'ultima_ocorrencia', 'ultima_ocorrencia_em',
+              'ultima_ocorrencia_email', 'ultima_ocorrencia_historico_id'
+            ])
+            && validAppendedEquipmentIssues(request.resource.data.avarias_ativas)
+            && request.resource.data.ultima_ocorrencia is string
+            && request.resource.data.ultima_ocorrencia.size() > 0
+            && request.resource.data.ultima_ocorrencia.size() <= 1000
+            && request.resource.data.ultima_ocorrencia_em == request.time
+            && request.resource.data.ultima_ocorrencia_email == signedInEmail()
+            && request.resource.data.ultima_ocorrencia_historico_id == recordId
+            && getAfter(historyPath(recordId)).data.ocorrencia is string
+            && getAfter(historyPath(recordId)).data.ocorrencia != ''
+            && 'ocorrencia_criada_por' in getAfter(historyPath(recordId)).data
+            && getAfter(historyPath(recordId)).data.ocorrencia_criada_por == signedInEmail())
+        );
+    }
+
+    function teacherAddsEquipmentIssue() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'avarias_ativas', 'ultima_ocorrencia', 'ultima_ocorrencia_em',
+          'ultima_ocorrencia_email', 'ultima_ocorrencia_historico_id', 'atualizado_em'
+        ])
+        && request.resource.data.keys().hasAll([
+          'avarias_ativas', 'ultima_ocorrencia', 'ultima_ocorrencia_em',
+          'ultima_ocorrencia_email', 'ultima_ocorrencia_historico_id', 'atualizado_em'
+        ])
+        && validAppendedEquipmentIssues(request.resource.data.avarias_ativas)
+        && request.resource.data.ultima_ocorrencia is string
+        && request.resource.data.ultima_ocorrencia.size() > 0
+        && request.resource.data.ultima_ocorrencia.size() <= 1000
+        && request.resource.data.ultima_ocorrencia_em == request.time
+        && request.resource.data.ultima_ocorrencia_email == signedInEmail()
+        && request.resource.data.ultima_ocorrencia_historico_id == null
+        && request.resource.data.atualizado_em == request.time;
     }
 
     function teacherEditsLatestOccurrence() {
       let recordId = resource.data.ultima_ocorrencia_historico_id;
-      return recordId is string
+      return 'ultima_ocorrencia_historico_id' in resource.data
+        && recordId is string
+        && recordId.size() > 0
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'ultima_ocorrencia', 'ultima_ocorrencia_editada_em', 'ultima_ocorrencia_editada_por'
         ])
         && request.resource.data.ultima_ocorrencia is string
+        && request.resource.data.ultima_ocorrencia.size() <= 5000
         && request.resource.data.ultima_ocorrencia_editada_em == request.time
         && request.resource.data.ultima_ocorrencia_editada_por == signedInEmail()
         && existsAfter(historyPath(recordId))
@@ -134,6 +353,42 @@ service cloud.firestore {
         && getAfter(historyPath(recordId)).data.ocorrencia == request.resource.data.ultima_ocorrencia
         && getAfter(historyPath(recordId)).data.ocorrencia_editada_em == request.time
         && getAfter(historyPath(recordId)).data.ocorrencia_editada_por == signedInEmail();
+    }
+
+    function validHistoryCreate(recordId) {
+      return request.resource.data.keys().hasAll([
+          'id_registro', 'id_equipamento', 'email_professor', 'nome_professor', 'nome_aluno',
+          'data_hora_retirada', 'data_hora_devolucao', 'ocorrencia', 'nome_equipamento',
+          'nome_sala', 'numero_patrimonio'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'id_registro', 'id_equipamento', 'email_professor', 'nome_professor', 'nome_aluno',
+          'data_hora_retirada', 'data_hora_devolucao', 'ocorrencia', 'nome_equipamento',
+          'nome_sala', 'numero_patrimonio'
+        ])
+        && recordId.size() <= 128
+        && request.resource.data.id_registro == recordId
+        && request.resource.data.id_equipamento is path
+        && request.resource.data.email_professor == signedInEmail()
+        && request.resource.data.nome_professor is string
+        && request.resource.data.nome_professor.size() <= 200
+        && request.resource.data.nome_aluno is string
+        && request.resource.data.nome_aluno.size() > 0
+        && request.resource.data.nome_aluno.size() <= 160
+        && request.resource.data.data_hora_retirada == request.time
+        && request.resource.data.data_hora_devolucao == null
+        && request.resource.data.ocorrencia == ''
+        && request.resource.data.nome_equipamento is string
+        && request.resource.data.nome_equipamento.size() <= 200
+        && request.resource.data.nome_sala is string
+        && request.resource.data.nome_sala.size() <= 200
+        && request.resource.data.numero_patrimonio is string
+        && request.resource.data.numero_patrimonio.size() <= 120
+        && getAfter(request.resource.data.id_equipamento) != null
+        && getAfter(request.resource.data.id_equipamento).data.status == 'em_uso'
+        && getAfter(request.resource.data.id_equipamento).data.id_historico_atual == recordId
+        && getAfter(request.resource.data.id_equipamento).data.email_professor_atual == signedInEmail()
+        && getAfter(request.resource.data.id_equipamento).data.aluno_atual == request.resource.data.nome_aluno;
     }
 
     function teacherReturnsHistory(recordId) {
@@ -146,17 +401,39 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'data_hora_devolucao', 'ocorrencia', 'ocorrencia_criada_por', 'ocorrencia_criada_por_nome'
         ])
+        && (!('ocorrencia_criada_por_nome' in request.resource.data)
+          || (request.resource.data.ocorrencia_criada_por_nome is string
+            && request.resource.data.ocorrencia_criada_por_nome.size() <= 200))
         && equipment is path
         && getAfter(equipment) != null
         && getAfter(equipment).data.status == 'disponível'
         && getAfter(equipment).data.id_historico_atual == null
         && getAfter(equipment).data.aluno_atual == ''
-        && getAfter(equipment).data.ultima_ocorrencia_em == request.time
-        && getAfter(equipment).data.ultima_ocorrencia_email == signedInEmail()
-        && ((getAfter(equipment).data.ultima_ocorrencia_historico_id == recordId
-              && request.resource.data.ocorrencia_criada_por == signedInEmail())
-          || (getAfter(equipment).data.ultima_ocorrencia_historico_id == null
-              && getAfter(equipment).data.ultima_ocorrencia == ''));
+        && getAfter(equipment).data.atualizado_em == request.time
+        && (
+          // Caso A: Devolução sem nova ocorrência (mantém ocorrencia existente ou vazio)
+          (resource.data.ocorrencia is string
+            && (request.resource.data.ocorrencia == resource.data.ocorrencia
+              || request.resource.data.ocorrencia == resource.data.ocorrencia.trim())
+            && (!('ocorrencia_criada_por' in request.resource.data)
+              || request.resource.data.ocorrencia_criada_por == ''
+              || ('ocorrencia_criada_por' in resource.data
+                && request.resource.data.ocorrencia_criada_por == resource.data.ocorrencia_criada_por))
+            && (!('ocorrencia_criada_por_nome' in request.resource.data)
+              || request.resource.data.ocorrencia_criada_por_nome == ''
+              || ('ocorrencia_criada_por_nome' in resource.data
+                && request.resource.data.ocorrencia_criada_por_nome == resource.data.ocorrencia_criada_por_nome)))
+          // Caso B: Devolução com nova ocorrência vinculada ao equipamento
+          || (request.resource.data.ocorrencia != ''
+            && 'ocorrencia_criada_por' in request.resource.data
+            && request.resource.data.ocorrencia_criada_por == signedInEmail()
+            && 'ultima_ocorrencia_historico_id' in getAfter(equipment).data
+            && getAfter(equipment).data.ultima_ocorrencia_historico_id == recordId
+            && 'ultima_ocorrencia_em' in getAfter(equipment).data
+            && getAfter(equipment).data.ultima_ocorrencia_em == request.time
+            && 'ultima_ocorrencia_email' in getAfter(equipment).data
+            && getAfter(equipment).data.ultima_ocorrencia_email == signedInEmail())
+        );
     }
 
     function teacherCorrectsHistoryStudent(recordId) {
@@ -193,6 +470,7 @@ service cloud.firestore {
       let equipment = resource.data.id_equipamento;
       return equipment is path
         && (get(equipment) == null
+          || !('ultima_ocorrencia_historico_id' in get(equipment).data)
           || get(equipment).data.ultima_ocorrencia_historico_id != recordId
           || (getAfter(equipment) != null
             && getAfter(equipment).data.ultima_ocorrencia_historico_id == recordId
@@ -201,9 +479,27 @@ service cloud.firestore {
             && getAfter(equipment).data.ultima_ocorrencia_editada_por == signedInEmail()));
     }
 
+    function validAuthorOccurrenceEdit(recordId) {
+      return canEditOccurrenceAsAuthor()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'ocorrencia', 'ocorrencia_editada_em', 'ocorrencia_editada_por', 'ocorrencia_editada_por_nome'
+        ])
+        && request.resource.data.ocorrencia is string
+        && request.resource.data.ocorrencia.size() <= 5000
+        && request.resource.data.ocorrencia_editada_em == request.time
+        && request.resource.data.ocorrencia_editada_por == signedInEmail()
+        && request.resource.data.ocorrencia_editada_por_nome is string
+        && request.resource.data.ocorrencia_editada_por_nome.size() <= 200
+        && latestOccurrenceMirrorIsUpdated(recordId);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
     match /usuarios_autorizados/{uid} {
       // A pessoa pode consultar somente o próprio cadastro para o app validar a whitelist.
-      allow get: if microsoftSignedIn() && request.auth.uid == uid;
+      allow get: if microsoftSignedIn() && isOwner(uid);
       allow list: if admin();
       allow create: if admin() && uid != request.auth.uid && validAuthorizedUserDocument(uid);
       allow update: if admin()
@@ -226,52 +522,20 @@ service cloud.firestore {
         && (teacherCheckout(equipmentId)
           || teacherCorrectsStudent(equipmentId)
           || teacherReturnsEquipment(equipmentId)
+          || teacherAddsEquipmentIssue()
           || teacherEditsLatestOccurrence()));
     }
 
     match /historico/{recordId} {
       allow read: if authorized();
 
-      allow create: if authorized()
-        && request.resource.data.keys().hasAll([
-          'id_registro', 'id_equipamento', 'email_professor', 'nome_professor', 'nome_aluno',
-          'data_hora_retirada', 'data_hora_devolucao', 'ocorrencia', 'nome_equipamento',
-          'nome_sala', 'numero_patrimonio'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'id_registro', 'id_equipamento', 'email_professor', 'nome_professor', 'nome_aluno',
-          'data_hora_retirada', 'data_hora_devolucao', 'ocorrencia', 'nome_equipamento',
-          'nome_sala', 'numero_patrimonio'
-        ])
-        && request.resource.data.id_registro == recordId
-        && request.resource.data.id_equipamento is path
-        && request.resource.data.email_professor == signedInEmail()
-        && request.resource.data.nome_professor is string
-        && request.resource.data.nome_aluno is string
-        && request.resource.data.nome_aluno.size() > 0
-        && request.resource.data.data_hora_retirada == request.time
-        && request.resource.data.data_hora_devolucao == null
-        && request.resource.data.ocorrencia == ''
-        && getAfter(request.resource.data.id_equipamento) != null
-        && getAfter(request.resource.data.id_equipamento).data.status == 'em_uso'
-        && getAfter(request.resource.data.id_equipamento).data.id_historico_atual == recordId
-        && getAfter(request.resource.data.id_equipamento).data.email_professor_atual == signedInEmail()
-        && getAfter(request.resource.data.id_equipamento).data.aluno_atual == request.resource.data.nome_aluno;
+      allow create: if authorized() && validHistoryCreate(recordId);
 
       allow update: if admin()
         || (authorized()
           && (teacherReturnsHistory(recordId)
-          || teacherCorrectsHistoryStudent(recordId)
-          || (canEditOccurrenceAsAuthor()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'ocorrencia', 'ocorrencia_editada_em', 'ocorrencia_editada_por', 'ocorrencia_editada_por_nome'
-            ])
-            && request.resource.data.ocorrencia is string
-            && request.resource.data.ocorrencia.size() <= 5000
-            && request.resource.data.ocorrencia_editada_em == request.time
-            && request.resource.data.ocorrencia_editada_por == signedInEmail()
-            && request.resource.data.ocorrencia_editada_por_nome is string
-            && latestOccurrenceMirrorIsUpdated(recordId))));
+            || teacherCorrectsHistoryStudent(recordId)
+            || validAuthorOccurrenceEdit(recordId)));
 
       // O histórico é trilha de auditoria: usuários do app não removem registros.
       allow delete: if false;

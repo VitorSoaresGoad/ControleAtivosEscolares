@@ -8,13 +8,17 @@ import { Screen, Header, Card, Button, Field, SheetModal, StatusPill } from '../
 import { EquipmentLabelPreview } from '../../components/EquipmentLabelPreview';
 import { db } from '../../services/firebase';
 import {
+  addEquipmentIssue,
   buildRenamedEquipmentName,
   changeEquipmentStatus,
   checkoutEquipment,
+  clearAllEquipmentIssues,
   correctActiveLoanStudent,
   deleteEquipment,
   forceReturn,
+  getActiveEquipmentIssues,
   renameCartEquipmentPrefix,
+  resolveEquipmentIssue,
   returnEquipmentBatch,
   returnSingleEquipment,
   saveEquipment,
@@ -31,10 +35,17 @@ import type { Carrinho, EquipamentoComId, StatusEquipamento } from '../../types/
 import { STATUS_LABEL } from '../../types/domain';
 import { colors } from '../../theme';
 
-type Filter = 'todos' | 'disponível' | 'em_uso' | 'em_manutencao';
+type Filter = 'todos' | 'disponível' | 'em_uso' | 'com_avaria' | 'em_manutencao';
 
 function normalizeSearchText(value: string) {
   return value.trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+}
+
+function formatIssueDate(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 }
 
 export default function CartRoute() {
@@ -59,6 +70,10 @@ export default function CartRoute() {
   const [excludedReturnIds, setExcludedReturnIds] = useState<string[]>([]);
   const [occurrences, setOccurrences] = useState<Record<string, string>>({});
   const [savingReturn, setSavingReturn] = useState(false);
+  const [issuesTargetId, setIssuesTargetId] = useState<string | null>(null);
+  const [newIssueText, setNewIssueText] = useState('');
+  const [savingIssue, setSavingIssue] = useState(false);
+  const [resolvingIssueId, setResolvingIssueId] = useState('');
   const [qrTarget, setQrTarget] = useState<EquipamentoComId | null>(null);
   const [qrMode, setQrMode] = useState<LabelPrintMode>('completa');
   const [qrSize, setQrSize] = useState<LabelPrintSize>('padrao');
@@ -68,6 +83,7 @@ export default function CartRoute() {
   const [renaming, setRenaming] = useState(false);
   const [editTarget, setEditTarget] = useState<EquipamentoComId | null | undefined>(undefined);
   const [manageTarget, setManageTarget] = useState<EquipamentoComId | null>(null);
+  const [clearIssuesOnRelease, setClearIssuesOnRelease] = useState(true);
   const [managerNote, setManagerNote] = useState('');
   const [managerError, setManagerError] = useState('');
   const [managerBusy, setManagerBusy] = useState(false);
@@ -122,6 +138,7 @@ export default function CartRoute() {
       total: equipment.length,
       available: equipment.filter(item => item.status === 'disponível').length,
       use: inUse.length,
+      withIssues: equipment.filter(item => getActiveEquipmentIssues(item).length > 0).length,
       maintenance: equipment.filter(item => item.status === 'em_manutencao').length,
     }),
     [equipment, inUse.length],
@@ -129,12 +146,22 @@ export default function CartRoute() {
   const normalizedSearch = normalizeSearchText(search);
   const visible = useMemo(
     () =>
-      equipment.filter(
-        item =>
-          (filter === 'todos' || item.status === filter) &&
-          (!normalizedSearch || normalizeSearchText(`${item.nome ?? ''} ${item.aluno_atual ?? ''}`).includes(normalizedSearch)),
-      ),
+      equipment.filter(item => {
+        if (filter === 'com_avaria' && getActiveEquipmentIssues(item).length === 0) return false;
+        if (filter !== 'todos' && filter !== 'com_avaria' && item.status !== filter) return false;
+        if (!normalizedSearch) return true;
+        return normalizeSearchText(`${item.nome ?? ''} ${item.aluno_atual ?? ''} ${item.numero_patrimonio}`).includes(normalizedSearch);
+      }),
     [equipment, filter, normalizedSearch],
+  );
+
+  const issuesTarget = useMemo(
+    () => (issuesTargetId ? equipment.find(item => item.documentId === issuesTargetId) ?? null : null),
+    [equipment, issuesTargetId],
+  );
+  const targetActiveIssues = useMemo(
+    () => (issuesTarget ? getActiveEquipmentIssues(issuesTarget) : []),
+    [issuesTarget],
   );
 
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={colors.blue} /></View>;
@@ -235,6 +262,48 @@ export default function CartRoute() {
     }
   }
 
+  async function submitNewIssue() {
+    if (!issuesTarget || !session) return;
+    setSavingIssue(true);
+    try {
+      await addEquipmentIssue({
+        equipment: issuesTarget,
+        text: newIssueText,
+        actorEmail: session.profile.email,
+        actorName: session.profile.nome,
+      });
+      setNewIssueText('');
+    } catch (error) {
+      Alert.alert('Não foi possível salvar a avaria', error instanceof Error ? error.message : 'Tente novamente.');
+    } finally {
+      setSavingIssue(false);
+    }
+  }
+
+  async function handleResolveOneIssue(issueId: string) {
+    if (!issuesTarget) return;
+    setResolvingIssueId(issueId);
+    try {
+      await resolveEquipmentIssue(issuesTarget.documentId, issueId);
+    } catch (error) {
+      Alert.alert('Não foi possível concluir', error instanceof Error ? error.message : 'Tente novamente.');
+    } finally {
+      setResolvingIssueId('');
+    }
+  }
+
+  async function handleClearAllIssues() {
+    if (!issuesTarget) return;
+    setResolvingIssueId('__all__');
+    try {
+      await clearAllEquipmentIssues(issuesTarget.documentId);
+    } catch (error) {
+      Alert.alert('Não foi possível limpar', error instanceof Error ? error.message : 'Tente novamente.');
+    } finally {
+      setResolvingIssueId('');
+    }
+  }
+
   async function handlePrintSingleQr(action: 'print' | 'share') {
     if (!qrTarget) return;
     setPrintingQr(true);
@@ -267,9 +336,9 @@ export default function CartRoute() {
     }
   }
 
-  async function adminStatus(item: EquipamentoComId, status: StatusEquipamento) {
+  async function adminStatus(item: EquipamentoComId, status: StatusEquipamento, clearIssues = false) {
     setManagerBusy(true); setManagerError('');
-    try { await changeEquipmentStatus(item, status); setManageTarget(null); }
+    try { await changeEquipmentStatus(item, status, clearIssues); setManageTarget(null); }
     catch (error) { setManagerError(error instanceof Error ? error.message : 'Não foi possível atualizar o equipamento.'); }
     finally { setManagerBusy(false); }
   }
@@ -293,6 +362,7 @@ export default function CartRoute() {
   }
 
   const sampleEquipment = equipment[0];
+  const singleReturnExistingIssues = singleReturnTarget ? getActiveEquipmentIssues(singleReturnTarget) : [];
 
   return (
     <Screen>
@@ -342,14 +412,14 @@ export default function CartRoute() {
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Buscar equipamento ou responsável…"
+          placeholder="Buscar equipamento, patrimônio ou responsável…"
           placeholderTextColor="#98A2B3"
           style={styles.searchInput}
         />
       </View>
 
       <View style={styles.filters}>
-        {(['todos', 'disponível', 'em_uso', 'em_manutencao'] as Filter[]).map(value => (
+        {(['todos', 'disponível', 'em_uso', 'com_avaria', 'em_manutencao'] as Filter[]).map(value => (
           <Pressable
             key={value}
             onPress={() => setFilter(value)}
@@ -362,7 +432,9 @@ export default function CartRoute() {
                   ? `Disponíveis ${counts.available}`
                   : value === 'em_uso'
                     ? `Em uso ${counts.use}`
-                    : `Manutenção ${counts.maintenance}`}
+                    : value === 'com_avaria'
+                      ? `Com avaria ${counts.withIssues}`
+                      : `Manutenção ${counts.maintenance}`}
             </Text>
           </Pressable>
         ))}
@@ -389,6 +461,10 @@ export default function CartRoute() {
             setStudent={value => setStudents(current => ({ ...current, [item.documentId]: value }))}
             saving={savingId === item.documentId}
             onBorrow={() => void borrow(item)}
+            onOpenIssues={() => {
+              setNewIssueText('');
+              setIssuesTargetId(item.documentId);
+            }}
             onCorrectStudent={() => {
               setCorrectedStudent(item.aluno_atual);
               setCorrectTarget(item);
@@ -403,6 +479,7 @@ export default function CartRoute() {
             onManage={() => {
               setManagerError('');
               setManagerNote('');
+              setClearIssuesOnRelease(getActiveEquipmentIssues(item).length > 0);
               setManageTarget(item);
             }}
             onDelete={() => {
@@ -412,6 +489,86 @@ export default function CartRoute() {
           />
         ))
       )}
+
+      {/* Modal de Avarias / Observações Ativas do Equipamento */}
+      <SheetModal
+        visible={issuesTarget !== null}
+        title={issuesTarget ? `Avarias · ${issuesTarget.nome ?? `Pat. ${issuesTarget.numero_patrimonio}`}` : 'Avarias do equipamento'}
+        onClose={() => {
+          if (!savingIssue && !resolvingIssueId) {
+            setIssuesTargetId(null);
+            setNewIssueText('');
+          }
+        }}
+      >
+        <Text style={styles.sheetHint}>
+          As avarias abaixo permanecem visíveis para todos os professores até que a T.I. realize o reparo.
+        </Text>
+
+        {targetActiveIssues.length === 0 ? (
+          <Card style={styles.noIssuesCard}>
+            <Ionicons name="checkmark-circle-outline" size={24} color={colors.green} />
+            <Text style={styles.noIssuesText}>Nenhuma avaria registrada neste equipamento.</Text>
+          </Card>
+        ) : (
+          <View style={styles.issuesList}>
+            {targetActiveIssues.map(issue => {
+              const dateLabel = formatIssueDate(issue.criada_em);
+              return (
+                <View key={issue.id} style={styles.issueRowCard}>
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text style={styles.issueRowText}>{issue.texto}</Text>
+                    <Text style={styles.issueRowMeta}>
+                      Registrado por {issue.autor_nome || issue.autor_email}
+                      {dateLabel ? ` · ${dateLabel}` : ''}
+                    </Text>
+                  </View>
+                  {isAdmin ? (
+                    <Pressable
+                      onPress={() => void handleResolveOneIssue(issue.id)}
+                      disabled={Boolean(resolvingIssueId)}
+                      style={styles.resolveOneBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Marcar esta avaria como resolvida"
+                    >
+                      <Ionicons name="checkmark-circle-outline" size={16} color={colors.green} />
+                      <Text style={styles.resolveOneText}>
+                        {resolvingIssueId === issue.id ? '…' : 'Resolvido'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              );
+            })}
+            {isAdmin && targetActiveIssues.length > 1 ? (
+              <Button
+                title="Marcar todas como resolvidas"
+                icon="checkmark-done-outline"
+                variant="secondary"
+                loading={resolvingIssueId === '__all__'}
+                onPress={() => void handleClearAllIssues()}
+              />
+            ) : null}
+          </View>
+        )}
+
+        <View style={styles.newIssueBox}>
+          <Field
+            label="Informar nova avaria / observação"
+            placeholder="Ex.: faltam 3 teclas, carregador com mau contato…"
+            value={newIssueText}
+            onChangeText={setNewIssueText}
+            multiline
+          />
+          <Button
+            title="Adicionar avaria"
+            icon="alert-circle-outline"
+            loading={savingIssue}
+            disabled={!newIssueText.trim()}
+            onPress={() => void submitNewIssue()}
+          />
+        </View>
+      </SheetModal>
 
       <SheetModal
         visible={renameModal}
@@ -478,9 +635,23 @@ export default function CartRoute() {
         }
       >
         <Text style={styles.sheetHint}>
-          {singleReturnTarget?.nome ?? `Equipamento ${singleReturnTarget?.numero_patrimonio ?? ''}`} · Em uso por: {singleReturnTarget?.aluno_atual}. Esta ação encerra somente este empréstimo.
+          {singleReturnTarget?.nome ?? `Equipamento ${singleReturnTarget?.numero_patrimonio ?? ''}`} · Em uso por: {singleReturnTarget?.aluno_atual}.
         </Text>
-        <Field label="Ocorrência (opcional)" placeholder="Ex.: tecla solta ou tela piscando" value={singleReturnOccurrence} onChangeText={setSingleReturnOccurrence} multiline />
+        {singleReturnExistingIssues.length > 0 ? (
+          <View style={styles.existingIssuesBanner}>
+            <Ionicons name="warning-outline" size={16} color={colors.orange} />
+            <Text style={styles.existingIssuesText}>
+              Já registrado ({singleReturnExistingIssues.length}): {singleReturnExistingIssues.map(i => i.texto).join(' · ')}
+            </Text>
+          </View>
+        ) : null}
+        <Field
+          label="Nova ocorrência / avaria (opcional)"
+          placeholder="Preencha só se surgiu um problema novo"
+          value={singleReturnOccurrence}
+          onChangeText={setSingleReturnOccurrence}
+          multiline
+        />
         {isAdmin ? (
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: singleReturnDamaged }} onPress={() => setSingleReturnDamaged(value => !value)} style={styles.damageToggle}>
             <Ionicons name={singleReturnDamaged ? 'checkbox' : 'square-outline'} size={20} color={singleReturnDamaged ? colors.orange : colors.muted} />
@@ -490,7 +661,7 @@ export default function CartRoute() {
             </View>
           </Pressable>
         ) : (
-          <Text style={styles.sheetHint}>A ocorrência ficará registrada para a T.I. avaliar. Somente o Admin pode alterar o status para “Em Manutenção”.</Text>
+          <Text style={styles.sheetHint}>As avarias já registradas são mantidas automaticamente se você deixar em branco.</Text>
         )}
       </SheetModal>
 
@@ -508,7 +679,7 @@ export default function CartRoute() {
         <Text style={styles.sheetHint}>
           {isAdmin
             ? `Selecionados ${batchReturnItems.length} de ${returnable.length} equipamentos em uso nesta sala.`
-            : `Selecionados ${batchReturnItems.length} de ${returnable.length} equipamentos emprestados por você.`} Você pode remover itens que não serão devolvidos agora ou registrar ocorrências.
+            : `Selecionados ${batchReturnItems.length} de ${returnable.length} equipamentos emprestados por você.`} Avarias anteriores continuam salvas mesmo deixando o campo vazio.
         </Text>
         {excludedReturnIds.length > 0 ? (
           <Pressable onPress={() => setExcludedReturnIds([])} style={styles.restoreRow} accessibilityRole="button">
@@ -521,29 +692,42 @@ export default function CartRoute() {
             <Text style={styles.emptyText}>Nenhum equipamento restante na devolução em lote.</Text>
           </Card>
         ) : (
-          batchReturnItems.map(item => (
-            <View key={item.documentId} style={styles.returnItem}>
-              <View style={styles.returnHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.returnName}>{item.nome ?? `Equipamento ${item.numero_patrimonio}`}</Text>
-                  <Text style={styles.returnMeta}>
-                    Em uso por: {item.aluno_atual || 'Não informado'}
-                    {isAdmin && item.nome_professor_atual ? ` · Prof. ${item.nome_professor_atual}` : ''}
-                  </Text>
+          batchReturnItems.map(item => {
+            const knownIssues = getActiveEquipmentIssues(item);
+            return (
+              <View key={item.documentId} style={styles.returnItem}>
+                <View style={styles.returnHeader}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.returnName}>{item.nome ?? `Equipamento ${item.numero_patrimonio}`}</Text>
+                    <Text style={styles.returnMeta}>
+                      Em uso por: {item.aluno_atual || 'Não informado'}
+                      {isAdmin && item.nome_professor_atual ? ` · Prof. ${item.nome_professor_atual}` : ''}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setExcludedReturnIds(current => current.includes(item.documentId) ? current : [...current, item.documentId])}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remover ${item.nome ?? item.numero_patrimonio} da devolução em lote`}
+                    style={styles.removeReturnButton}
+                  >
+                    <Ionicons name="close-circle-outline" size={18} color={colors.red} />
+                    <Text style={styles.removeReturnText}>Remover</Text>
+                  </Pressable>
                 </View>
-                <Pressable
-                  onPress={() => setExcludedReturnIds(current => current.includes(item.documentId) ? current : [...current, item.documentId])}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remover ${item.nome ?? item.numero_patrimonio} da devolução em lote`}
-                  style={styles.removeReturnButton}
-                >
-                  <Ionicons name="close-circle-outline" size={18} color={colors.red} />
-                  <Text style={styles.removeReturnText}>Remover</Text>
-                </Pressable>
+                {knownIssues.length > 0 ? (
+                  <Text style={styles.knownIssueInline}>
+                    ⚠️ Já anotado: {knownIssues.map(i => i.texto).join(' · ')}
+                  </Text>
+                ) : null}
+                <Field
+                  label="Nova ocorrência (opcional)"
+                  placeholder="Só preencha se notou algo novo"
+                  value={occurrences[item.documentId] ?? ''}
+                  onChangeText={value => setOccurrences(current => ({ ...current, [item.documentId]: value }))}
+                />
               </View>
-              <Field label="Ocorrência (opcional)" placeholder="Ex.: tela piscando" value={occurrences[item.documentId] ?? ''} onChangeText={value => setOccurrences(current => ({ ...current, [item.documentId]: value }))} />
-            </View>
-          ))
+            );
+          })
         )}
       </SheetModal>
 
@@ -605,13 +789,27 @@ export default function CartRoute() {
             {manageTarget.status === 'em_uso' ? (
               <>
                 <Text style={styles.sheetHint}>Em uso por {manageTarget.aluno_atual || 'não informado'}. A devolução forçada encerra o empréstimo e registra a ação da T.I. no histórico.</Text>
-                <Field label="Comentário da devolução (opcional)" placeholder="Ex.: equipamento retornou com avaria" value={managerNote} onChangeText={setManagerNote} multiline />
+                <Field label="Nova avaria constatada (opcional)" placeholder="Deixe vazio se não houve dano novo" value={managerNote} onChangeText={setManagerNote} multiline />
                 <Button title="Forçar devolução (encerrar uso)" icon="return-down-back-outline" variant="danger" loading={managerBusy} onPress={() => void forceManagedEquipment()} />
               </>
             ) : manageTarget.status === 'em_manutencao' ? (
               <>
-                <Text style={styles.sheetHint}>Enquanto estiver em manutenção, o equipamento fica bloqueado para empréstimos. Ao concluir o reparo, libere-o para voltar à lista de disponíveis.</Text>
-                <Button title="Concluir manutenção e disponibilizar" icon="checkmark-circle-outline" loading={managerBusy} onPress={() => void adminStatus(manageTarget, 'disponível')} />
+                <Text style={styles.sheetHint}>Enquanto estiver em manutenção, o equipamento fica bloqueado para empréstimos.</Text>
+                {getActiveEquipmentIssues(manageTarget).length > 0 ? (
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: clearIssuesOnRelease }}
+                    onPress={() => setClearIssuesOnRelease(val => !val)}
+                    style={styles.damageToggle}
+                  >
+                    <Ionicons name={clearIssuesOnRelease ? 'checkbox' : 'square-outline'} size={20} color={clearIssuesOnRelease ? colors.blue : colors.muted} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.damageTitle}>Limpar avarias registradas ({getActiveEquipmentIssues(manageTarget).length})</Text>
+                      <Text style={styles.damageHint}>Remove os avisos de defeito do card ao concluir o reparo.</Text>
+                    </View>
+                  </Pressable>
+                ) : null}
+                <Button title="Concluir manutenção e disponibilizar" icon="checkmark-circle-outline" loading={managerBusy} onPress={() => void adminStatus(manageTarget, 'disponível', clearIssuesOnRelease)} />
               </>
             ) : (
               <>
@@ -645,13 +843,15 @@ export default function CartRoute() {
 }
 
 function EquipmentCard({
-  item, isAdmin, canCorrectStudent, student, setStudent, saving, now, onBorrow, onCorrectStudent, onReturnSingle, onShowQr, onEdit, onManage, onDelete,
+  item, isAdmin, canCorrectStudent, student, setStudent, saving, now, onBorrow, onOpenIssues, onCorrectStudent, onReturnSingle, onShowQr, onEdit, onManage, onDelete,
 }: {
   item: EquipamentoComId; isAdmin: boolean; canCorrectStudent: boolean; student: string; setStudent: (value: string) => void; saving: boolean; now: number; onBorrow: () => void;
-  onCorrectStudent: () => void; onReturnSingle: () => void; onShowQr: () => void; onEdit: () => void; onManage: () => void; onDelete: () => void;
+  onOpenIssues: () => void; onCorrectStudent: () => void; onReturnSingle: () => void; onShowQr: () => void; onEdit: () => void; onManage: () => void; onDelete: () => void;
 }) {
   const borrowedAt = item.hora_retirada?.toDate().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const overdue = now > 0 && item.status === 'em_uso' && item.hora_retirada && now - item.hora_retirada.toMillis() >= 90 * 60 * 1000;
+  const activeIssues = getActiveEquipmentIssues(item);
+
   return (
     <Card style={styles.equipmentCard}>
       <View style={styles.equipmentTop}>
@@ -659,19 +859,45 @@ function EquipmentCard({
           <View style={styles.equipmentHeading}>
             <Text style={styles.equipmentName}>{item.nome ?? `Notebook ${item.numero_patrimonio}`}</Text>
             <StatusPill label={STATUS_LABEL[item.status]} tone={statusTone(item.status)} />
+            {activeIssues.length > 0 ? (
+              <Pressable
+                onPress={onOpenIssues}
+                accessibilityRole="button"
+                accessibilityLabel={`Ver ${activeIssues.length} avarias registradas`}
+                style={styles.issuePill}
+              >
+                <Ionicons name="warning" size={12} color={colors.orange} />
+                <Text style={styles.issuePillText}>
+                  {activeIssues.length === 1 ? '1 avaria' : `${activeIssues.length} avarias`}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
           <Text style={styles.patrimony}>
             Patrimônio: {item.numero_patrimonio}{item.numero_serie ? `  ·  Série: ${item.numero_serie}` : ''}
           </Text>
         </View>
-        {isAdmin ? (
-          <View style={styles.iconActions}>
-            <Pressable accessibilityLabel="Gerar etiqueta e QR Code" onPress={onShowQr}><Ionicons name="qr-code-outline" size={18} color={colors.ink} /></Pressable>
-            <Pressable accessibilityLabel="Editar equipamento" onPress={onEdit}><Ionicons name="create-outline" size={19} color={colors.blue} /></Pressable>
-            <Pressable accessibilityLabel="Gerenciar equipamento" onPress={onManage}><Ionicons name="build-outline" size={18} color={colors.orange} /></Pressable>
-            <Pressable accessibilityLabel="Remover equipamento" onPress={onDelete}><Ionicons name="trash-outline" size={18} color={colors.red} /></Pressable>
-          </View>
-        ) : null}
+        <View style={styles.iconActions}>
+          <Pressable
+            accessibilityLabel="Ver ou informar avarias do equipamento"
+            onPress={onOpenIssues}
+            hitSlop={6}
+          >
+            <Ionicons
+              name={activeIssues.length > 0 ? 'alert-circle' : 'alert-circle-outline'}
+              size={19}
+              color={activeIssues.length > 0 ? colors.orange : colors.muted}
+            />
+          </Pressable>
+          {isAdmin ? (
+            <>
+              <Pressable accessibilityLabel="Gerar etiqueta e QR Code" onPress={onShowQr}><Ionicons name="qr-code-outline" size={18} color={colors.ink} /></Pressable>
+              <Pressable accessibilityLabel="Editar equipamento" onPress={onEdit}><Ionicons name="create-outline" size={19} color={colors.blue} /></Pressable>
+              <Pressable accessibilityLabel="Gerenciar equipamento" onPress={onManage}><Ionicons name="build-outline" size={18} color={colors.orange} /></Pressable>
+              <Pressable accessibilityLabel="Remover equipamento" onPress={onDelete}><Ionicons name="trash-outline" size={18} color={colors.red} /></Pressable>
+            </>
+          ) : null}
+        </View>
       </View>
 
       {item.status === 'disponível' ? (
@@ -726,13 +952,6 @@ function EquipmentCard({
         <View style={styles.blocked}>
           <Ionicons name="alert-circle-outline" size={16} color={colors.red} />
           <Text style={styles.blockedText}>Equipamento bloqueado para empréstimo</Text>
-        </View>
-      ) : null}
-
-      {item.ultima_ocorrencia ? (
-        <View style={styles.occurrence}>
-          <Ionicons name="alert-circle-outline" size={15} color={colors.red} />
-          <Text style={styles.occurrenceText}>Ocorrência: {item.ultima_ocorrencia}</Text>
         </View>
       ) : null}
     </Card>
@@ -795,10 +1014,22 @@ const styles = StyleSheet.create({
   filterTextSelected: { color: colors.white },
   equipmentCard: { padding: 13, gap: 12 },
   equipmentTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  equipmentHeading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  equipmentHeading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 7 },
   equipmentName: { fontSize: 14, fontWeight: '800', color: colors.ink },
+  issuePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.orangeSoft,
+    borderWidth: 1,
+    borderColor: '#FDE0B6',
+    borderRadius: 99,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  issuePillText: { color: colors.orange, fontSize: 10, fontWeight: '800' },
   patrimony: { marginTop: 6, color: colors.muted, fontSize: 11 },
-  iconActions: { flexDirection: 'row', gap: 13, paddingTop: 2 },
+  iconActions: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 2 },
   borrowRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   studentInput: { flex: 1, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 11, minHeight: 42, fontSize: 12, color: colors.ink },
   borrowButton: { backgroundColor: colors.blue, paddingHorizontal: 13, minHeight: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
@@ -819,13 +1050,47 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', paddingVertical: 28 },
   emptyText: { color: colors.muted, fontSize: 13 },
   formError: { color: colors.red, fontSize: 12, lineHeight: 18 },
-  occurrence: { flexDirection: 'row', gap: 6, alignItems: 'flex-start', backgroundColor: colors.redSoft, padding: 8, borderRadius: 8 },
-  occurrenceText: { flex: 1, color: colors.red, fontSize: 11 },
   sheetHint: { color: colors.muted, fontSize: 13, lineHeight: 19 },
+  noIssuesCard: { flexDirection: 'row', alignItems: 'center', gap: 9, padding: 13, backgroundColor: colors.greenSoft, borderColor: '#B7E7CD' },
+  noIssuesText: { flex: 1, color: colors.ink, fontSize: 12, fontWeight: '700' },
+  issuesList: { gap: 9 },
+  issueRowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FDE0B6',
+    padding: 12,
+  },
+  issueRowText: { color: colors.ink, fontSize: 13, fontWeight: '700', lineHeight: 18 },
+  issueRowMeta: { color: colors.muted, fontSize: 11 },
+  resolveOneBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.greenSoft,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  resolveOneText: { color: colors.green, fontSize: 11, fontWeight: '800' },
+  newIssueBox: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12, gap: 10 },
+  existingIssuesBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: colors.orangeSoft,
+    padding: 10,
+    borderRadius: 10,
+  },
+  existingIssuesText: { flex: 1, color: colors.ink, fontSize: 12, lineHeight: 17 },
+  knownIssueInline: { color: colors.orange, fontSize: 11, fontWeight: '700' },
   previewRenameCard: { padding: 12, gap: 4, backgroundColor: '#F5F8FF', borderColor: '#D9E5FF' },
   previewRenameLabel: { color: colors.muted, fontSize: 11, fontWeight: '700' },
   previewRenameValue: { color: colors.blue, fontSize: 13, fontWeight: '800' },
-  returnItem: { backgroundColor: colors.white, borderRadius: 13, padding: 12, gap: 12, borderWidth: 1, borderColor: colors.line },
+  returnItem: { backgroundColor: colors.white, borderRadius: 13, padding: 12, gap: 10, borderWidth: 1, borderColor: colors.line },
   returnHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
   returnName: { color: colors.ink, fontWeight: '800', fontSize: 13 },
   returnMeta: { color: colors.orange, fontWeight: '700', fontSize: 11, marginTop: 3 },

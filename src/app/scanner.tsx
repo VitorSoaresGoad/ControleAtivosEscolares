@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { Button, Card, Field, Header, Screen } from '../components/UI';
 import { QrScannerView } from '../components/QrScannerView';
-import { checkoutEquipmentBatch, findEquipmentByQr, returnEquipmentBatch } from '../services/inventory';
+import { checkoutEquipmentBatch, findEquipmentByQr, getActiveEquipmentIssues, returnEquipmentBatch } from '../services/inventory';
 import type { EquipamentoComId } from '../types/domain';
 import { colors } from '../theme';
 
@@ -320,6 +320,7 @@ export default function QrScannerRoute() {
 
           {borrowQueue.map(({ equipment, roomName }, index) => {
             const label = equipment.nome?.trim() || `Equipamento ${equipment.numero_patrimonio}`;
+            const knownIssues = getActiveEquipmentIssues(equipment);
             return (
               <Card key={equipment.documentId} style={styles.queueItem}>
                 <View style={styles.itemTop}>
@@ -330,6 +331,11 @@ export default function QrScannerRoute() {
                     <Text style={styles.itemMeta}>
                       {roomName ? `${roomName} · ` : ''}Patrimônio: {equipment.numero_patrimonio}
                     </Text>
+                    {knownIssues.length > 0 ? (
+                      <Text style={styles.knownIssuesLine}>
+                        ⚠️ {knownIssues.length === 1 ? '1 avaria' : `${knownIssues.length} avarias`}: {knownIssues.map(i => i.texto).join(' · ')}
+                      </Text>
+                    ) : null}
                   </View>
                   <Pressable
                     onPress={() => removeFromBorrowQueue(equipment.documentId)}
@@ -384,6 +390,7 @@ export default function QrScannerRoute() {
 
           {returnQueue.map(({ equipment, roomName }, index) => {
             const label = equipment.nome?.trim() || `Equipamento ${equipment.numero_patrimonio}`;
+            const knownIssues = getActiveEquipmentIssues(equipment);
             return (
               <Card key={equipment.documentId} style={styles.queueItem}>
                 <View style={styles.itemTop}>
@@ -398,6 +405,11 @@ export default function QrScannerRoute() {
                       Em uso por: {equipment.aluno_atual || 'Não informado'}
                       {isAdmin && equipment.nome_professor_atual ? ` · Prof. ${equipment.nome_professor_atual}` : ''}
                     </Text>
+                    {knownIssues.length > 0 ? (
+                      <Text style={styles.knownIssuesLine}>
+                        ⚠️ Já registrado: {knownIssues.map(i => i.texto).join(' · ')}
+                      </Text>
+                    ) : null}
                   </View>
                   <Pressable
                     onPress={() => removeFromReturnQueue(equipment.documentId)}
@@ -410,8 +422,8 @@ export default function QrScannerRoute() {
                   </Pressable>
                 </View>
                 <Field
-                  label="Ocorrência (opcional)"
-                  placeholder="Ex.: tela piscando, teclado com falha…"
+                  label="Nova ocorrência (opcional)"
+                  placeholder="Só preencha se surgiu algo novo"
                   value={occurrences[equipment.documentId] ?? ''}
                   onChangeText={value =>
                     setOccurrences(current => ({ ...current, [equipment.documentId]: value }))
@@ -488,6 +500,7 @@ const styles = StyleSheet.create({
   itemName: { color: colors.ink, fontSize: 14, fontWeight: '800' },
   itemMeta: { color: colors.muted, fontSize: 11, marginTop: 2 },
   returnStudent: { color: colors.orange, fontSize: 12, fontWeight: '700', marginTop: 4 },
+  knownIssuesLine: { color: colors.orange, fontSize: 11, fontWeight: '700', marginTop: 4 },
   removeButton: {
     flexDirection: 'row',
     alignItems: 'center',
