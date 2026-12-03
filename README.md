@@ -1,6 +1,26 @@
 # SGEE Mobile
 
-Sistema Mobile para Gestão de Equipamentos Escolares (SGEE). O app substitui o controle manual de empréstimos de notebooks por uma ferramenta para consultar salas, registrar empréstimos e devoluções, acompanhar ocorrências e administrar o inventário.
+![Expo SDK 58](https://img.shields.io/badge/Expo_SDK_58-000020?style=flat-square&logo=expo&logoColor=white)
+![React Native](https://img.shields.io/badge/React_Native-20232A?style=flat-square&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Firebase](https://img.shields.io/badge/Firebase_Auth_%26_Firestore-FFCA28?style=flat-square&logo=firebase&logoColor=black)
+![Licença](https://img.shields.io/badge/Licen%C3%A7a-PolyForm_Noncommercial_1.0.0-2D6A43?style=flat-square)
+
+Sistema Mobile para Gestão de Equipamentos Escolares (**SGEE**), desenvolvido e implantado para a rotina real da **Escola Irene Branco da Silva**. O aplicativo substitui controles manuais em cadernos de papel por uma plataforma em tempo real para consultar carrinhos/salas, realizar empréstimos e devoluções rápidas por câmera (**QR Code**), manter memória colaborativa de avarias e auditar o inventário escolar.
+
+## Demonstração em Vídeo
+
+### Apresentação Geral do Projeto e Arquitetura
+
+Visão completa do problema resolvido na escola, padronização física/digital por cores, fluxo dos professores, governança de T.I. e arquitetura em nuvem (`1 min 31 s` · com narração e legendas):
+
+https://github.com/user-attachments/assets/0d88d1fa-c903-468c-84be-e8d97838a97c
+
+### Tutorial Prático — Rotina do Professor em Sala de Aula
+
+Demonstração passo a passo do login institucional Microsoft, leitura contínua de QR Codes em fila, selo compacto de avarias e devolução da turma em lote (`1 min 03 s` · com narração e legendas):
+
+https://github.com/user-attachments/assets/27c65fcf-1783-42a7-bd20-0ec649489bb2
 
 ## Instalar a versão de teste
 
@@ -16,18 +36,16 @@ Essa é uma build interna de teste distribuída pelo EAS e já conta com suporte
 
 - Login exclusivamente por Microsoft SSO, com autorização conferida no Firestore.
 - Perfis de acesso `admin` (T.I.) e `professor`.
-- Painel com salas/carrinhos e contagens de notebooks disponíveis, em uso e em manutenção.
-- Empréstimo por equipamento (via lista ou leitura de **QR Code**), com nome do aluno e registro automático no histórico.
-- Geração e impressão/exportação de etiquetas **QR Code** exclusivas por notebook (`sgee://equipamento/<id>`), tanto individualmente quanto em lote no painel administrativo.
-- Leitor de **QR Code** pela câmera para agilizar o empréstimo imediato ou montar uma lista rápida de devolução com registro de ocorrências.
-- Devolução em lote com rodapé fixo e opção de remover equipamentos específicos da seleção (professores devolvem apenas os próprios empréstimos; administradores gerenciam toda a sala).
-- Busca por notebook e aluno; filtros por disponibilidade, uso e manutenção.
+- Painel em tempo real com salas/carrinhos padronizados por cores (`A` Verde, `B` Amarelo, `C` Azul, `D` Vermelho e `Tablets` Roxo) e contagens de equipamentos disponíveis, em uso e em manutenção.
+- **Fila contínua de empréstimo e devolução por QR Code:** leitura seguida pela câmera sem travar a tela a cada item lido, com preenchimento opcional de quem utilizará o equipamento (ou registro automático no nome do professor) e confirmação única em lote.
+- Geração e impressão/exportação em PDF (A4) de etiquetas **QR Code** oficiais por equipamento (`sgee://equipamento/<id>`), tanto individualmente quanto em lote no painel administrativo.
+- Devolução em lote com rodapé fixo e opção de remover equipamentos específicos da seleção caso continuem em uso (professores devolvem apenas os próprios empréstimos; administradores gerenciam toda a sala).
+- **Memória colaborativa de avarias ativas (`avarias_ativas`):** defeitos registrados pelos professores permanecem visíveis em um selo compacto no card do equipamento mesmo após devoluções, alertando os próximos colegas sem poluir a tela até que a equipe de T.I. conclua o reparo.
+- Busca por patrimônio, equipamento e usuário; filtros rápidos por disponibilidade, uso, avarias ativas e manutenção.
 - Histórico de empréstimos preparado para alto volume diário: abas **Meus empréstimos** e **Todos da escola**, agrupamento visual por dia e por sala/professor, navegação dia a dia e consulta direta por data/período ou patrimônio.
-- Registro e correção de ocorrências no histórico. O autor da ocorrência e o administrador podem corrigi-la.
-- Painel administrativo para cadastrar usuários autorizados, salas/carrinhos e equipamentos, gerar etiquetas QR, gerenciar manutenção, realizar devolução forçada e exportar relatórios CSV.
+- Registro e correção auditável de ocorrências no histórico (identificando quem realizou cada edição, sem permitir exclusão de registros).
+- Painel administrativo para cadastrar usuários autorizados, salas/carrinhos e equipamentos, gerar etiquetas QR, gerenciar manutenção, dar baixa em avarias consertadas, realizar devolução forçada e exportar relatórios CSV.
 - Atualizações remotas (*Over-The-Air*) via **EAS Update**, com verificação automática ao abrir o app e botão manual **Verificar atualizações** em *Meu perfil*.
-
-As ocorrências permanecem associadas ao registro histórico; não há expiração automática configurada. A ocorrência pode ser corrigida, com identificação de quem fez a alteração.
 
 ## Tecnologia e organização
 
@@ -69,8 +87,8 @@ Antes de existir um administrador dentro do app, o responsável pelo projeto pre
 
 - `usuarios_autorizados`: e-mail, nome e perfil; o ID do documento é o UID do Firebase Authentication.
 - `carrinhos`: identificador, nome da sala e capacidade cadastrada.
-- `equipamentos`: carrinho de referência, patrimônio, nome/número de série e status (`disponível`, `em_uso` ou `em_manutencao`).
-- `historico`: equipamento de referência, professor, aluno, horários de retirada/devolução e ocorrência.
+- `equipamentos`: carrinho de referência, patrimônio, nome/identificação, status (`disponível`, `em_uso` ou `em_manutencao`) e lista de `avarias_ativas` pendentes de reparo.
+- `historico`: equipamento de referência, professor, aluno/responsável pelo uso, horários de retirada/devolução e ocorrência histórica imutável.
 
 Os equipamentos usam `DocumentReference` para apontar ao carrinho e guardam o ID do registro de histórico aberto durante um empréstimo. Registros históricos antigos sem esse ID podem ser exibidos, mas não podem ser encerrados automaticamente pelo app.
 
