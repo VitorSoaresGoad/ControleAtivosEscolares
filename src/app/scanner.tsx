@@ -19,6 +19,16 @@ interface Feedback {
   text: string;
 }
 
+function formatScannedSubtitle(equipment: EquipamentoComId, roomName: string): string {
+  const parts = [
+    roomName || '',
+    equipment.imei?.trim() ? `IMEI: ${equipment.imei.trim()}` : '',
+    equipment.numero_patrimonio?.trim() ? `Patrimônio: ${equipment.numero_patrimonio.trim()}` : '',
+    equipment.numero_serie?.trim() ? `Série: ${equipment.numero_serie.trim()}` : '',
+  ].filter(Boolean);
+  return parts.join(' · ');
+}
+
 export default function QrScannerRoute() {
   const { session, loading } = useAuth();
   const [manualCode, setManualCode] = useState('');
@@ -329,7 +339,7 @@ export default function QrScannerRoute() {
                       {index + 1}. {label}
                     </Text>
                     <Text style={styles.itemMeta}>
-                      {roomName ? `${roomName} · ` : ''}Patrimônio: {equipment.numero_patrimonio}
+                      {formatScannedSubtitle(equipment, roomName)}
                     </Text>
                     {knownIssues.length > 0 ? (
                       <Text style={styles.knownIssuesLine}>
@@ -399,7 +409,7 @@ export default function QrScannerRoute() {
                       {index + 1}. {label}
                     </Text>
                     <Text style={styles.itemMeta}>
-                      {roomName ? `${roomName} · ` : ''}Patrimônio: {equipment.numero_patrimonio}
+                      {formatScannedSubtitle(equipment, roomName)}
                     </Text>
                     <Text style={styles.returnStudent}>
                       Em uso por: {equipment.aluno_atual || 'Não informado'}

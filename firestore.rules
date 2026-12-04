@@ -33,6 +33,7 @@ rules_version = '2';
 //   - numero_patrimonio: string (required, immutable for teachers)
 //   - nome: string (optional, immutable for teachers)
 //   - numero_serie: string (optional, immutable for teachers)
+//   - imei: string (optional, immutable for teachers)
 //   - status: string (required, 'disponível' | 'em_uso' | 'em_manutencao')
 //   - aluno_atual: string (required, 0..160 chars)
 //   - hora_retirada: timestamp | null (required)
@@ -68,7 +69,9 @@ rules_version = '2';
 //   - ocorrencia_editada_por_nome: string (optional, <= 200 chars)
 //   - nome_equipamento: string (required on create, immutable, <= 200 chars)
 //   - nome_sala: string (required on create, immutable, <= 200 chars)
-//   - numero_patrimonio: string (required on create, immutable, <= 120 chars)
+//   - numero_patrimonio: string (required on create, immutable, 0..120 chars; may be empty string for tablets or unstickered devices)
+//   - numero_serie: string (optional on create, immutable, <= 120 chars)
+//   - imei: string (optional on create, immutable, <= 120 chars)
 //
 // ===============================================================
 
@@ -364,7 +367,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'id_registro', 'id_equipamento', 'email_professor', 'nome_professor', 'nome_aluno',
           'data_hora_retirada', 'data_hora_devolucao', 'ocorrencia', 'nome_equipamento',
-          'nome_sala', 'numero_patrimonio'
+          'nome_sala', 'numero_patrimonio', 'numero_serie', 'imei'
         ])
         && recordId.size() <= 128
         && request.resource.data.id_registro == recordId
@@ -384,6 +387,8 @@ service cloud.firestore {
         && request.resource.data.nome_sala.size() <= 200
         && request.resource.data.numero_patrimonio is string
         && request.resource.data.numero_patrimonio.size() <= 120
+        && (!('numero_serie' in request.resource.data) || (request.resource.data.numero_serie is string && request.resource.data.numero_serie.size() <= 120))
+        && (!('imei' in request.resource.data) || (request.resource.data.imei is string && request.resource.data.imei.size() <= 120))
         && getAfter(request.resource.data.id_equipamento) != null
         && getAfter(request.resource.data.id_equipamento).data.status == 'em_uso'
         && getAfter(request.resource.data.id_equipamento).data.id_historico_atual == recordId

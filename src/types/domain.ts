@@ -40,6 +40,7 @@ export interface Equipamento {
   numero_patrimonio: string;
   nome?: string;
   numero_serie?: string;
+  imei?: string;
   status: StatusEquipamento;
   aluno_atual: string;
   hora_retirada: Timestamp | null;
@@ -73,6 +74,8 @@ export interface RegistroHistorico {
   nome_sala?: string;
   nome_equipamento?: string;
   numero_patrimonio?: string;
+  numero_serie?: string;
+  imei?: string;
 }
 
 export interface EquipamentoComId extends Equipamento {

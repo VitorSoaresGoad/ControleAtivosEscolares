@@ -27,6 +27,7 @@ import {
 } from '../../services/inventory';
 import {
   printQrLabels,
+  resolveCartLabelConfig,
   shareQrLabelsPdf,
   type LabelPrintMode,
   type LabelPrintSize,
@@ -39,6 +40,42 @@ type Filter = 'todos' | 'disponível' | 'em_uso' | 'com_avaria' | 'em_manutencao
 
 function normalizeSearchText(value: string) {
   return value.trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+}
+
+function compactSearchToken(value: string) {
+  return normalizeSearchText(value).replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function matchesEquipmentSearch(item: EquipamentoComId, normalizedQuery: string, compactQuery: string): boolean {
+  // Números curtos (1 a 3 dígitos, ex.: "5", "05", "21") filtram apenas pelo número/nome do equipamento,
+  // evitando trazer vários aparelhos cujo patrimônio ou série contenha "21" no meio.
+  if (/^\d{1,3}$/.test(normalizedQuery)) {
+    const normalizedName = normalizeSearchText(item.nome ?? '');
+    if (normalizedName.includes(normalizedQuery)) return true;
+    const trailingDigits = normalizedName.match(/(\d+)\s*$/);
+    if (trailingDigits?.[1] && Number(trailingDigits[1]) === Number(normalizedQuery)) return true;
+    return normalizeSearchText(item.numero_patrimonio ?? '') === normalizedQuery;
+  }
+
+  const haystack = normalizeSearchText(
+    `${item.nome ?? ''} ${item.numero_patrimonio ?? ''} ${item.numero_serie ?? ''} ${item.imei ?? ''} ${item.aluno_atual ?? ''} ${item.nome_professor_atual ?? ''}`,
+  );
+  if (haystack.includes(normalizedQuery)) return true;
+  if (!compactQuery) return false;
+  return (
+    compactSearchToken(item.numero_patrimonio ?? '').includes(compactQuery) ||
+    compactSearchToken(item.numero_serie ?? '').includes(compactQuery) ||
+    compactSearchToken(item.imei ?? '').includes(compactQuery) ||
+    compactSearchToken(item.nome ?? '').includes(compactQuery)
+  );
+}
+
+function formatEquipmentCodes(item: EquipamentoComId): string {
+  const parts: string[] = [];
+  if (item.imei?.trim()) parts.push(`IMEI: ${item.imei.trim()}`);
+  if (item.numero_patrimonio?.trim()) parts.push(`Patrimônio: ${item.numero_patrimonio.trim()}`);
+  if (item.numero_serie?.trim()) parts.push(`Série: ${item.numero_serie.trim()}`);
+  return parts.length > 0 ? parts.join('  ·  ') : 'Sem série / patrimônio informado';
 }
 
 function formatIssueDate(iso: string): string {
@@ -144,16 +181,21 @@ export default function CartRoute() {
     [equipment, inUse.length],
   );
   const normalizedSearch = normalizeSearchText(search);
+  const compactSearch = compactSearchToken(search);
   const visible = useMemo(
     () =>
       equipment.filter(item => {
         if (filter === 'com_avaria' && getActiveEquipmentIssues(item).length === 0) return false;
         if (filter !== 'todos' && filter !== 'com_avaria' && item.status !== filter) return false;
         if (!normalizedSearch) return true;
-        return normalizeSearchText(`${item.nome ?? ''} ${item.aluno_atual ?? ''} ${item.numero_patrimonio}`).includes(normalizedSearch);
+        return matchesEquipmentSearch(item, normalizedSearch, compactSearch);
       }),
-    [equipment, filter, normalizedSearch],
+    [equipment, filter, normalizedSearch, compactSearch],
   );
+  const hiddenSearchMatchesCount = useMemo(() => {
+    if (!normalizedSearch || filter === 'todos' || visible.length > 0) return 0;
+    return equipment.filter(item => matchesEquipmentSearch(item, normalizedSearch, compactSearch)).length;
+  }, [equipment, filter, normalizedSearch, compactSearch, visible.length]);
 
   const issuesTarget = useMemo(
     () => (issuesTargetId ? equipment.find(item => item.documentId === issuesTargetId) ?? null : null),
@@ -362,6 +404,7 @@ export default function CartRoute() {
   }
 
   const sampleEquipment = equipment[0];
+  const isTabletCart = resolveCartLabelConfig(cart, cart?.nome_sala ?? '').model === 'tablet';
   const singleReturnExistingIssues = singleReturnTarget ? getActiveEquipmentIssues(singleReturnTarget) : [];
 
   return (
@@ -412,10 +455,26 @@ export default function CartRoute() {
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Buscar equipamento, patrimônio ou responsável…"
+          placeholder={
+            isTabletCart
+              ? 'Buscar nº, IMEI, nº de série ou responsável…'
+              : 'Buscar nº, patrimônio, nº de série ou responsável…'
+          }
           placeholderTextColor="#98A2B3"
+          autoCapitalize="none"
+          autoCorrect={false}
           style={styles.searchInput}
         />
+        {search.length > 0 ? (
+          <Pressable
+            onPress={() => setSearch('')}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Limpar busca"
+          >
+            <Ionicons name="close-circle" size={18} color={colors.muted} />
+          </Pressable>
+        ) : null}
       </View>
 
       <View style={styles.filters}>
@@ -447,7 +506,18 @@ export default function CartRoute() {
       ) : visible.length === 0 ? (
         <Card style={styles.empty}>
           <Ionicons name="laptop-outline" size={34} color={colors.muted} />
-          <Text style={styles.emptyText}>{search ? 'Nenhum equipamento encontrado.' : 'Nenhum equipamento nesta categoria.'}</Text>
+          <Text style={styles.emptyText}>
+            {search
+              ? hiddenSearchMatchesCount > 0
+                ? 'Equipamento encontrado fora do filtro atual.'
+                : 'Nenhum equipamento encontrado.'
+              : 'Nenhum equipamento nesta categoria.'}
+          </Text>
+          {hiddenSearchMatchesCount > 0 ? (
+            <Pressable onPress={() => setFilter('todos')} style={styles.showAllFilterBtn} accessibilityRole="button">
+              <Text style={styles.showAllFilterText}>Mostrar em Todos ({hiddenSearchMatchesCount})</Text>
+            </Pressable>
+          ) : null}
         </Card>
       ) : (
         visible.map(item => (
@@ -782,10 +852,10 @@ export default function CartRoute() {
         ) : null}
       </SheetModal>
 
-      <SheetModal visible={manageTarget !== null} title={manageTarget ? `Gerenciar ${manageTarget.nome ?? `Equipamento ${manageTarget.numero_patrimonio}`}` : 'Gerenciar equipamento'} onClose={() => setManageTarget(null)}>
+      <SheetModal visible={manageTarget !== null} title={manageTarget ? `Gerenciar ${manageTarget.nome ?? 'Equipamento'}` : 'Gerenciar equipamento'} onClose={() => setManageTarget(null)}>
         {manageTarget ? (
           <>
-            <Text style={styles.sheetHint}>Patrimônio {manageTarget.numero_patrimonio} · {STATUS_LABEL[manageTarget.status]}</Text>
+            <Text style={styles.sheetHint}>{formatEquipmentCodes(manageTarget)} · {STATUS_LABEL[manageTarget.status]}</Text>
             {manageTarget.status === 'em_uso' ? (
               <>
                 <Text style={styles.sheetHint}>Em uso por {manageTarget.aluno_atual || 'não informado'}. A devolução forçada encerra o empréstimo e registra a ação da T.I. no histórico.</Text>
@@ -833,11 +903,13 @@ export default function CartRoute() {
           </View>
         }
       >
-        <Text style={styles.sheetHint}>O patrimônio {deleteTarget?.numero_patrimonio ?? ''} será removido do inventário. Equipamentos em uso precisam ser devolvidos antes da remoção.</Text>
+        <Text style={styles.sheetHint}>
+          {deleteTarget?.nome ?? 'Este equipamento'} ({deleteTarget ? formatEquipmentCodes(deleteTarget) : ''}) será removido do inventário. Equipamentos em uso precisam ser devolvidos antes da remoção.
+        </Text>
         {deleteError ? <Text style={styles.formError}>{deleteError}</Text> : null}
       </SheetModal>
 
-      {editTarget !== undefined ? <EquipmentForm key={editTarget?.documentId ?? 'new'} cartId={id} item={editTarget ?? null} onClose={() => setEditTarget(undefined)} /> : null}
+      {editTarget !== undefined ? <EquipmentForm key={editTarget?.documentId ?? 'new'} cartId={id} isTabletCart={isTabletCart} item={editTarget ?? null} onClose={() => setEditTarget(undefined)} /> : null}
     </Screen>
   );
 }
@@ -874,7 +946,7 @@ function EquipmentCard({
             ) : null}
           </View>
           <Text style={styles.patrimony}>
-            Patrimônio: {item.numero_patrimonio}{item.numero_serie ? `  ·  Série: ${item.numero_serie}` : ''}
+            {formatEquipmentCodes(item)}
           </Text>
         </View>
         <View style={styles.iconActions}>
@@ -958,19 +1030,42 @@ function EquipmentCard({
   );
 }
 
-function EquipmentForm({ cartId, item, onClose }: { cartId: string; item: EquipamentoComId | null; onClose: () => void }) {
+function EquipmentForm({
+  cartId,
+  isTabletCart,
+  item,
+  onClose,
+}: {
+  cartId: string;
+  isTabletCart: boolean;
+  item: EquipamentoComId | null;
+  onClose: () => void;
+}) {
   const [name, setName] = useState(item?.nome ?? '');
   const [patrimony, setPatrimony] = useState(item?.numero_patrimonio ?? '');
+  const [imei, setImei] = useState(item?.imei ?? '');
   const [serial, setSerial] = useState(item?.numero_serie ?? '');
   const [saving, setSaving] = useState(false);
   async function save() {
-    if (!patrimony.trim()) {
-      Alert.alert('Patrimônio obrigatório', 'Informe o número de patrimônio do equipamento.');
+    if (isTabletCart) {
+      if (!imei.trim() && !serial.trim() && !name.trim()) {
+        Alert.alert('Identificação obrigatória', 'Informe pelo menos o IMEI, o número de série ou o nome do tablet.');
+        return;
+      }
+    } else if (!patrimony.trim() && !serial.trim()) {
+      Alert.alert('Identificação obrigatória', 'Informe pelo menos o número de patrimônio ou o número de série do equipamento.');
       return;
     }
     setSaving(true);
     try {
-      await saveEquipment({ documentId: item?.documentId, cartId, name, patrimony, serial });
+      await saveEquipment({
+        documentId: item?.documentId,
+        cartId,
+        name,
+        patrimony: isTabletCart ? (item?.numero_patrimonio ?? '') : patrimony,
+        imei: isTabletCart ? imei : (item?.imei ?? ''),
+        serial,
+      });
       onClose();
     } catch (error) {
       Alert.alert('Não foi possível salvar', error instanceof Error ? error.message : 'Tente novamente.');
@@ -981,7 +1076,11 @@ function EquipmentForm({ cartId, item, onClose }: { cartId: string; item: Equipa
   return (
     <SheetModal
       visible
-      title={item ? 'Editar equipamento' : 'Cadastrar equipamento'}
+      title={
+        isTabletCart
+          ? item ? 'Editar tablet' : 'Cadastrar tablet'
+          : item ? 'Editar equipamento' : 'Cadastrar equipamento'
+      }
       onClose={onClose}
       footer={
         <View style={styles.modalActions}>
@@ -990,9 +1089,35 @@ function EquipmentForm({ cartId, item, onClose }: { cartId: string; item: Equipa
         </View>
       }
     >
-      <Field label="Nome (marca + número)" placeholder="Ex.: Chromebook 05 ou Positivo 12" value={name} onChangeText={setName} />
-      <Field label="Patrimônio" placeholder="Ex.: 123456" value={patrimony} onChangeText={setPatrimony} />
-      <Field label="Número de série" placeholder="Ex.: 4PX23123" value={serial} onChangeText={setSerial} />
+      <Field
+        label="Nome (marca + número)"
+        placeholder={isTabletCart ? 'Ex.: Tablet 01 ou Samsung 05' : 'Ex.: Chromebook 05 ou Positivo 12'}
+        value={name}
+        onChangeText={setName}
+      />
+      {isTabletCart ? (
+        <Field
+          label="IMEI"
+          placeholder="Ex.: 358901234567890"
+          keyboardType="number-pad"
+          value={imei}
+          onChangeText={setImei}
+        />
+      ) : (
+        <Field
+          label="Patrimônio"
+          placeholder="Ex.: 123456 (opcional se informar série)"
+          value={patrimony}
+          onChangeText={setPatrimony}
+        />
+      )}
+      <Field
+        label="Número de série"
+        placeholder={isTabletCart ? 'Ex.: R58N123456A' : 'Ex.: 4PX23123'}
+        autoCapitalize="characters"
+        value={serial}
+        onChangeText={setSerial}
+      />
     </SheetModal>
   );
 }
@@ -1047,8 +1172,10 @@ const styles = StyleSheet.create({
   damageHint: { color: colors.muted, fontSize: 11, marginTop: 3 },
   blocked: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 9, borderRadius: 9, backgroundColor: colors.redSoft },
   blockedText: { fontSize: 11, color: colors.red, fontWeight: '700' },
-  empty: { alignItems: 'center', paddingVertical: 28 },
-  emptyText: { color: colors.muted, fontSize: 13 },
+  empty: { alignItems: 'center', paddingVertical: 28, gap: 8 },
+  emptyText: { color: colors.muted, fontSize: 13, textAlign: 'center' },
+  showAllFilterBtn: { marginTop: 4, backgroundColor: colors.blueSoft, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 99 },
+  showAllFilterText: { color: colors.blue, fontSize: 12, fontWeight: '800' },
   formError: { color: colors.red, fontSize: 12, lineHeight: 18 },
   sheetHint: { color: colors.muted, fontSize: 13, lineHeight: 19 },
   noIssuesCard: { flexDirection: 'row', alignItems: 'center', gap: 9, padding: 13, backgroundColor: colors.greenSoft, borderColor: '#B7E7CD' },

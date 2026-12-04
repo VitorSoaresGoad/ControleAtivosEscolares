@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   Timestamp,
   collection,
+  doc,
   getDocs,
   limit,
   orderBy,
@@ -18,9 +19,9 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { Button, Card, Field, Header, Screen, SheetModal, StatusPill } from '../components/UI';
 import { db } from '../services/firebase';
-import { editOccurrence } from '../services/inventory';
+import { editOccurrence, subscribeToAllEquipment } from '../services/inventory';
 import { exportCsv, toCsv } from '../services/reports';
-import type { RegistroHistorico } from '../types/domain';
+import type { EquipamentoComId, RegistroHistorico } from '../types/domain';
 import { colors } from '../theme';
 
 const RECENT_PAGE_SIZE = 80;
@@ -61,6 +62,53 @@ interface DayGroup {
 
 function normalizeText(value: string): string {
   return value.trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+}
+
+function compactToken(value: string): string {
+  return normalizeText(value).replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function resolveRecordCodes(
+  record: HistoryItem,
+  equipmentById: Map<string, EquipamentoComId>,
+): { patrimony: string; serial: string; imei: string } {
+  const equipId = record.id_equipamento?.id ?? '';
+  const equip = equipId ? equipmentById.get(equipId) : undefined;
+  return {
+    patrimony: (record.numero_patrimonio || equip?.numero_patrimonio || '').trim(),
+    serial: (record.numero_serie || equip?.numero_serie || '').trim(),
+    imei: (record.imei || equip?.imei || '').trim(),
+  };
+}
+
+function matchesHistoryRecord(
+  record: HistoryItem,
+  normalizedQuery: string,
+  compactQuery: string,
+  equipmentById: Map<string, EquipamentoComId>,
+): boolean {
+  const { patrimony, serial, imei } = resolveRecordCodes(record, equipmentById);
+
+  if (/^\d{1,3}$/.test(normalizedQuery)) {
+    const normalizedName = normalizeText(record.nome_equipamento ?? '');
+    if (normalizedName.includes(normalizedQuery)) return true;
+    const trailingDigits = normalizedName.match(/(\d+)\s*$/);
+    if (trailingDigits?.[1] && Number(trailingDigits[1]) === Number(normalizedQuery)) return true;
+    return normalizeText(patrimony) === normalizedQuery;
+  }
+
+  const dateStr = record.data_hora_retirada?.toDate?.()?.toLocaleDateString('pt-BR') ?? '';
+  const haystack = normalizeText(
+    `${record.nome_equipamento ?? ''} ${patrimony} ${serial} ${imei} ${record.nome_aluno ?? ''} ${record.nome_professor ?? ''} ${record.email_professor ?? ''} ${record.nome_sala ?? ''} ${record.ocorrencia ?? ''} ${dateStr}`,
+  );
+  if (haystack.includes(normalizedQuery)) return true;
+  if (!compactQuery) return false;
+  return (
+    compactToken(patrimony).includes(compactQuery) ||
+    compactToken(serial).includes(compactQuery) ||
+    compactToken(imei).includes(compactQuery) ||
+    compactToken(record.nome_equipamento ?? '').includes(compactQuery)
+  );
 }
 
 function startOfDay(date: Date): Date {
@@ -141,6 +189,7 @@ export default function HistoryRoute() {
   const [appliedRange, setAppliedRange] = useState<{ start: Date; end: Date } | null>(null);
 
   const [records, setRecords] = useState<HistoryItem[]>([]);
+  const [allEquipment, setAllEquipment] = useState<EquipamentoComId[]>([]);
   const cursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const hasMoreRef = useRef(false);
   const requestIdRef = useRef(0);
@@ -269,6 +318,16 @@ export default function HistoryRoute() {
 
   useEffect(() => {
     if (!session) return;
+    return subscribeToAllEquipment(setAllEquipment, () => {});
+  }, [session]);
+
+  const equipmentById = useMemo(
+    () => new Map(allEquipment.map(item => [item.documentId, item])),
+    [allEquipment],
+  );
+
+  useEffect(() => {
+    if (!session) return;
     const timer = setTimeout(() => {
       void fetchRecords(true);
     }, 0);
@@ -283,8 +342,10 @@ export default function HistoryRoute() {
     setError('');
     try {
       let collected: HistoryItem[] = [];
+      const normalized = normalizeText(rawTerm);
+      const compact = compactToken(rawTerm);
 
-      // 1. Busca direta por número de patrimônio exato em todo o banco (usa índice automático de campo único)
+      // 1. Busca direta por número de patrimônio exato em todo o banco
       if (!rawTerm.includes(' ')) {
         const patrimonySnap = await getDocs(
           query(collection(db, 'historico'), where('numero_patrimonio', '==', rawTerm)),
@@ -295,11 +356,34 @@ export default function HistoryRoute() {
         collected = mergeUniqueRecords(collected, byPatrimony);
       }
 
-      // 2. Avança até 3 lotes grandes (750 registros) a partir do cursor atual para encontrar empréstimos antigos
+      // 2. Busca direta pelos equipamentos cujo número de série, IMEI ou patrimônio corresponda ao termo
+      // (encontra inclusive registros antigos gravados antes do campo numero_serie existir no histórico)
+      if (compact.length >= 4) {
+        const matchedEquipment = allEquipment
+          .filter(
+            eq =>
+              compactToken(eq.numero_serie ?? '').includes(compact) ||
+              compactToken(eq.imei ?? '').includes(compact) ||
+              compactToken(eq.numero_patrimonio ?? '').includes(compact),
+          )
+          .slice(0, 6);
+
+        for (const eq of matchedEquipment) {
+          const equipRef = doc(db, 'equipamentos', eq.documentId);
+          const byEquipSnap = await getDocs(
+            query(collection(db, 'historico'), where('id_equipamento', '==', equipRef)),
+          );
+          const items = byEquipSnap.docs
+            .map(docSnap => ({ ...docSnap.data(), documentId: docSnap.id } as HistoryItem))
+            .filter(item => scope === 'all' || item.email_professor?.toLowerCase() === session.profile.email.toLowerCase());
+          collected = mergeUniqueRecords(collected, items);
+        }
+      }
+
+      // 3. Avança até 3 lotes grandes (750 registros) a partir do cursor atual para encontrar empréstimos antigos
       const baseConstraints = buildBaseConstraints();
       let localCursor = cursorRef.current;
       let canContinue = hasMoreRef.current;
-      const normalized = normalizeText(rawTerm);
 
       for (let step = 0; step < 3 && canContinue; step += 1) {
         const batchQuery = !localCursor
@@ -311,13 +395,9 @@ export default function HistoryRoute() {
         localCursor = snapshot.docs.at(-1) ?? null;
         canContinue = snapshot.docs.length === DEEP_SEARCH_BATCH;
 
-        const foundMatch = batchItems.some(record => {
-          const withdrawnStr = record.data_hora_retirada?.toDate?.()?.toLocaleDateString('pt-BR') ?? '';
-          const haystack = normalizeText(
-            `${record.nome_equipamento ?? ''} ${record.numero_patrimonio ?? ''} ${record.nome_aluno ?? ''} ${record.nome_professor ?? ''} ${record.nome_sala ?? ''} ${record.ocorrencia ?? ''} ${withdrawnStr}`,
-          );
-          return haystack.includes(normalized);
-        });
+        const foundMatch = batchItems.some(record =>
+          matchesHistoryRecord(record, normalized, compact, equipmentById),
+        );
         if (foundMatch) break;
       }
 
@@ -393,6 +473,7 @@ export default function HistoryRoute() {
   }, [records]);
 
   const normalizedSearch = normalizeText(search);
+  const compactSearch = compactToken(search);
 
   const filtered = useMemo(() => {
     return records.filter(record => {
@@ -401,13 +482,9 @@ export default function HistoryRoute() {
       if (roomFilter !== 'todas' && (record.nome_sala?.trim() || '') !== roomFilter) return false;
       if (!normalizedSearch) return true;
 
-      const dateStr = record.data_hora_retirada?.toDate?.()?.toLocaleDateString('pt-BR') ?? '';
-      const haystack = normalizeText(
-        `${record.nome_equipamento ?? ''} ${record.numero_patrimonio ?? ''} ${record.nome_aluno ?? ''} ${record.nome_professor ?? ''} ${record.email_professor ?? ''} ${record.nome_sala ?? ''} ${record.ocorrencia ?? ''} ${dateStr}`,
-      );
-      return haystack.includes(normalizedSearch);
+      return matchesHistoryRecord(record, normalizedSearch, compactSearch, equipmentById);
     });
-  }, [records, statusFilter, roomFilter, normalizedSearch]);
+  }, [records, statusFilter, roomFilter, normalizedSearch, compactSearch, equipmentById]);
 
   const dayGroups = useMemo((): DayGroup[] => {
     const now = new Date();
@@ -484,16 +561,19 @@ export default function HistoryRoute() {
       const exportQuery = query(collection(db, 'historico'), ...baseConstraints, orderBy('data_hora_retirada', 'desc'));
       const snapshot = await getDocs(exportQuery);
       const rows: unknown[][] = [
-        ['Data retirada', 'Data devolução', 'Sala', 'Equipamento', 'Patrimônio', 'Professor', 'E-mail do professor', 'Em uso por', 'Ocorrência'],
+        ['Data retirada', 'Data devolução', 'Sala', 'Equipamento', 'Patrimônio', 'Número de série', 'IMEI', 'Professor', 'E-mail do professor', 'Em uso por', 'Ocorrência'],
       ];
       for (const item of snapshot.docs) {
         const data = item.data();
+        const eq = data.id_equipamento?.id ? equipmentById.get(data.id_equipamento.id) : undefined;
         rows.push([
           data.data_hora_retirada?.toDate?.().toLocaleString('pt-BR') ?? '',
           data.data_hora_devolucao?.toDate?.().toLocaleString('pt-BR') ?? 'Em aberto',
           data.nome_sala ?? '',
           data.nome_equipamento ?? '',
-          data.numero_patrimonio ?? '',
+          data.numero_patrimonio || eq?.numero_patrimonio || '',
+          data.numero_serie || eq?.numero_serie || '',
+          data.imei || eq?.imei || '',
           data.nome_professor ?? '',
           data.email_professor ?? '',
           data.nome_aluno ?? '',
@@ -691,8 +771,10 @@ export default function HistoryRoute() {
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Buscar responsável, equipamento, patrimônio, professor ou sala…"
+          placeholder="Buscar nº, série, IMEI, patrimônio, aluno ou professor…"
           placeholderTextColor="#98A2B3"
+          autoCapitalize="none"
+          autoCorrect={false}
           style={styles.searchInput}
         />
         {search ? (
@@ -861,6 +943,7 @@ export default function HistoryRoute() {
                               <HistoryRow
                                 key={record.documentId}
                                 record={record}
+                                codes={resolveRecordCodes(record, equipmentById)}
                                 canEditOccurrence={
                                   isAdmin ||
                                   (record.ocorrencia_criada_por ?? record.email_professor)?.toLowerCase() ===
@@ -958,10 +1041,12 @@ export default function HistoryRoute() {
 
 function HistoryRow({
   record,
+  codes,
   canEditOccurrence,
   onEditOccurrence,
 }: {
   record: HistoryItem;
+  codes: { patrimony: string; serial: string; imei: string };
   canEditOccurrence: boolean;
   onEditOccurrence: () => void;
 }) {
@@ -975,10 +1060,16 @@ function HistoryRow({
         <View style={{ flex: 1 }}>
           <View style={styles.nameRow}>
             <Text style={styles.recordName}>
-              {record.nome_equipamento ?? `Notebook ${record.numero_patrimonio ?? ''}`}
+              {record.nome_equipamento ?? `Equipamento ${codes.patrimony || codes.imei || codes.serial || ''}`}
             </Text>
-            {record.numero_patrimonio ? (
-              <Text style={styles.patrimonyTag}>Pat. {record.numero_patrimonio}</Text>
+            {codes.patrimony ? (
+              <Text style={styles.patrimonyTag}>Pat. {codes.patrimony}</Text>
+            ) : null}
+            {codes.imei ? (
+              <Text style={styles.patrimonyTag}>IMEI {codes.imei}</Text>
+            ) : null}
+            {codes.serial ? (
+              <Text style={styles.patrimonyTag}>S/N {codes.serial}</Text>
             ) : null}
             <StatusPill label={open ? 'Em uso' : 'Devolvido'} tone={open ? 'orange' : 'green'} />
           </View>

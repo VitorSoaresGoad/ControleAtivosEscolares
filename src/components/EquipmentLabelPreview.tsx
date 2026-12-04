@@ -22,13 +22,20 @@ export function EquipmentLabelPreview({
   const qrValue = buildEquipmentQrValue(item.equipment.documentId);
 
   if (mode === 'mini-qr') {
+    const miniCode = item.equipment.numero_patrimonio?.trim()
+      ? `Pat. ${item.equipment.numero_patrimonio}`
+      : item.equipment.imei?.trim()
+        ? `IMEI ${item.equipment.imei}`
+        : item.equipment.numero_serie?.trim()
+          ? `S/N ${item.equipment.numero_serie}`
+          : '';
     return (
       <View style={styles.miniCard}>
         <View style={[styles.miniBadge, { backgroundColor: palette.bg }]}>
           <Text style={styles.miniBadgeText}>{model === 'tablet' ? `TAB ${number}` : `${letter}-${number}`}</Text>
         </View>
         <QrCodeSvg value={qrValue} size={96} />
-        <Text style={styles.miniPat}>Pat. {item.equipment.numero_patrimonio}</Text>
+        {miniCode ? <Text style={styles.miniPat} numberOfLines={1}>{miniCode}</Text> : null}
       </View>
     );
   }
@@ -62,7 +69,11 @@ export function EquipmentLabelPreview({
               </View>
               <View style={styles.tabletBarRow}>
                 <Text style={styles.tabletBarLabel}>IMEI:</Text>
-                <View style={styles.tabletBarField} />
+                <View style={styles.tabletBarField}>
+                  <Text style={styles.tabletBarValue} numberOfLines={1}>
+                    {item.equipment.imei ?? ''}
+                  </Text>
+                </View>
               </View>
             </View>
           </View>

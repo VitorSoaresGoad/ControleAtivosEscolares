@@ -36,10 +36,11 @@ export function subscribeToCarts(onData: (items: CarrinhoResumo[]) => void, onEr
 
 function sortEquipmentList(items: EquipamentoComId[]) {
   items.sort((a, b) => {
-    const aName = a.nome?.trim() || `Notebook ${a.numero_patrimonio}`;
-    const bName = b.nome?.trim() || `Notebook ${b.numero_patrimonio}`;
+    const aName = a.nome?.trim() || `Equipamento ${a.numero_patrimonio || a.imei || a.numero_serie || ''}`;
+    const bName = b.nome?.trim() || `Equipamento ${b.numero_patrimonio || b.imei || b.numero_serie || ''}`;
     return aName.localeCompare(bName, 'pt-BR', { numeric: true, sensitivity: 'base' })
-      || a.numero_patrimonio.localeCompare(b.numero_patrimonio, 'pt-BR', { numeric: true });
+      || (a.numero_patrimonio ?? '').localeCompare(b.numero_patrimonio ?? '', 'pt-BR', { numeric: true })
+      || (a.numero_serie ?? '').localeCompare(b.numero_serie ?? '', 'pt-BR', { numeric: true });
   });
   return items;
 }
@@ -107,8 +108,12 @@ export async function checkoutEquipment(input: { equipment: EquipamentoComId; st
     transaction.set(historyDocument, {
       id_registro: historyDocument.id, id_equipamento: equipmentDocument, email_professor: input.email,
       nome_professor: input.teacherName, nome_aluno: borrower, data_hora_retirada: serverTimestamp(),
-      data_hora_devolucao: null, ocorrencia: '', nome_equipamento: input.equipment.nome ?? `Notebook ${input.equipment.numero_patrimonio}`,
-      nome_sala: input.roomName ?? '', numero_patrimonio: input.equipment.numero_patrimonio,
+      data_hora_devolucao: null, ocorrencia: '',
+      nome_equipamento: input.equipment.nome ?? `Equipamento ${input.equipment.numero_patrimonio || input.equipment.imei || input.equipment.numero_serie || ''}`.trim(),
+      nome_sala: input.roomName ?? '',
+      numero_patrimonio: input.equipment.numero_patrimonio ?? '',
+      numero_serie: input.equipment.numero_serie ?? '',
+      imei: input.equipment.imei ?? '',
     } satisfies Omit<RegistroHistorico, 'data_hora_retirada'> & { data_hora_retirada: unknown });
   });
 }
@@ -152,9 +157,11 @@ export async function checkoutEquipmentBatch(
         data_hora_retirada: serverTimestamp(),
         data_hora_devolucao: null,
         ocorrencia: '',
-        nome_equipamento: entry.equipment.nome ?? `Notebook ${entry.equipment.numero_patrimonio}`,
+        nome_equipamento: entry.equipment.nome ?? `Equipamento ${entry.equipment.numero_patrimonio || entry.equipment.imei || entry.equipment.numero_serie || ''}`.trim(),
         nome_sala: entry.roomName ?? '',
-        numero_patrimonio: entry.equipment.numero_patrimonio,
+        numero_patrimonio: entry.equipment.numero_patrimonio ?? '',
+        numero_serie: entry.equipment.numero_serie ?? '',
+        imei: entry.equipment.imei ?? '',
       } satisfies Omit<RegistroHistorico, 'data_hora_retirada'> & { data_hora_retirada: unknown });
     }
     await batch.commit();
@@ -491,9 +498,8 @@ export function buildRenamedEquipmentName(item: EquipamentoComId, newPrefix: str
   if (trailingNumber?.[1]) {
     return `${cleanPrefix} ${trailingNumber[1]}`;
   }
-  return item.numero_patrimonio.trim()
-    ? `${cleanPrefix} ${item.numero_patrimonio.trim()}`
-    : cleanPrefix;
+  const fallbackCode = item.numero_patrimonio.trim() || item.imei?.trim().slice(-4) || item.numero_serie?.trim().slice(-4) || '';
+  return fallbackCode ? `${cleanPrefix} ${fallbackCode}` : cleanPrefix;
 }
 
 export async function renameCartEquipmentPrefix(items: EquipamentoComId[], newPrefix: string) {
@@ -521,11 +527,21 @@ export async function deleteCart(cartId: string) {
   await deleteDoc(target);
 }
 
-export async function saveEquipment(input: { documentId?: string; cartId: string; patrimony: string; serial: string; name: string }) {
+export async function saveEquipment(input: { documentId?: string; cartId: string; patrimony: string; serial: string; imei?: string; name: string }) {
   const target = input.documentId ? doc(equipmentRef, input.documentId) : doc(equipmentRef);
+  const cleanPatrimony = input.patrimony.trim();
+  const cleanSerial = input.serial.trim();
+  const cleanImei = (input.imei ?? '').trim();
+  const fallbackLabel = cleanImei
+    ? `Tablet ${cleanImei.slice(-4)}`
+    : `Notebook ${cleanPatrimony || cleanSerial}`.trim();
   const payload: Partial<Equipamento> = {
-    id_equipamento: target.id, id_carrinho: doc(db, 'carrinhos', input.cartId), numero_patrimonio: input.patrimony.trim(),
-    numero_serie: input.serial.trim(), nome: input.name.trim() || `Notebook ${input.patrimony.trim()}`,
+    id_equipamento: target.id,
+    id_carrinho: doc(db, 'carrinhos', input.cartId),
+    numero_patrimonio: cleanPatrimony,
+    numero_serie: cleanSerial,
+    imei: cleanImei,
+    nome: input.name.trim() || fallbackLabel,
   };
   if (input.documentId) await updateDoc(target, payload);
   else await setDoc(target, {

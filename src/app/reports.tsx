@@ -59,13 +59,32 @@ export default function ReportsRoute() {
     setExporting(true);
     try {
       if (type === 'history') {
-        const snapshot = await getDocs(query(collection(db, 'historico'), orderBy('data_hora_retirada', 'desc')));
+        const [snapshot, equipSnap] = await Promise.all([
+          getDocs(query(collection(db, 'historico'), orderBy('data_hora_retirada', 'desc'))),
+          getDocs(collection(db, 'equipamentos')),
+        ]);
+        const equipMap = new Map(equipSnap.docs.map(d => [d.id, d.data() as Partial<Equipamento>]));
         const records = snapshot.docs.map(item => item.data()).filter(data => {
           const time = data.data_hora_retirada?.toDate?.().getTime?.();
           return typeof time === 'number' && (typeof from !== 'number' || time >= from) && (typeof through !== 'number' || time <= through);
         });
-        const rows: unknown[][] = [['Data retirada', 'Data devolução', 'Sala', 'Equipamento', 'Patrimônio', 'Professor', 'E-mail do professor', 'Em uso por', 'Ocorrência']];
-        records.forEach(data => rows.push([data.data_hora_retirada?.toDate?.().toLocaleString('pt-BR') ?? '', data.data_hora_devolucao?.toDate?.().toLocaleString('pt-BR') ?? 'Em aberto', data.nome_sala ?? '', data.nome_equipamento ?? '', data.numero_patrimonio ?? '', data.nome_professor ?? '', data.email_professor ?? '', data.nome_aluno ?? '', data.ocorrencia ?? '']));
+        const rows: unknown[][] = [['Data retirada', 'Data devolução', 'Sala', 'Equipamento', 'Patrimônio', 'Número de série', 'IMEI', 'Professor', 'E-mail do professor', 'Em uso por', 'Ocorrência']];
+        records.forEach(data => {
+          const eq = data.id_equipamento?.id ? equipMap.get(data.id_equipamento.id) : undefined;
+          rows.push([
+            data.data_hora_retirada?.toDate?.().toLocaleString('pt-BR') ?? '',
+            data.data_hora_devolucao?.toDate?.().toLocaleString('pt-BR') ?? 'Em aberto',
+            data.nome_sala ?? '',
+            data.nome_equipamento ?? '',
+            data.numero_patrimonio || eq?.numero_patrimonio || '',
+            data.numero_serie || eq?.numero_serie || '',
+            data.imei || eq?.imei || '',
+            data.nome_professor ?? '',
+            data.email_professor ?? '',
+            data.nome_aluno ?? '',
+            data.ocorrencia ?? '',
+          ]);
+        });
         await exportCsv('historico-sgee.csv', toCsv(rows));
       } else {
         const [cartSnapshot, equipmentSnapshot] = await Promise.all([getDocs(collection(db, 'carrinhos')), getDocs(collection(db, 'equipamentos'))]);
@@ -75,10 +94,10 @@ export default function ReportsRoute() {
           if (type === 'room' && path !== cartSnapshot.docs.find(cart => cart.id === cartId)?.ref.path) return false;
           return true;
         });
-        const rows: unknown[][] = [['Sala', 'Nome', 'Patrimônio', 'Número de série', 'Status', 'Em uso por', 'Retirada', 'Professor responsável', 'Avarias ativas']];
+        const rows: unknown[][] = [['Sala', 'Nome', 'Patrimônio', 'IMEI', 'Número de série', 'Status', 'Em uso por', 'Retirada', 'Professor responsável', 'Avarias ativas']];
         records.forEach(({ data, path }) => {
           const issuesText = getActiveEquipmentIssues(data as Partial<Equipamento>).map(i => i.texto).join(' | ');
-          rows.push([names.get(path) ?? '', data.nome ?? '', data.numero_patrimonio ?? '', data.numero_serie ?? '', data.status ?? '', data.aluno_atual ?? '', data.hora_retirada?.toDate?.().toLocaleString('pt-BR') ?? '', data.nome_professor_atual ?? '', issuesText]);
+          rows.push([names.get(path) ?? '', data.nome ?? '', data.numero_patrimonio ?? '', data.imei ?? '', data.numero_serie ?? '', data.status ?? '', data.aluno_atual ?? '', data.hora_retirada?.toDate?.().toLocaleString('pt-BR') ?? '', data.nome_professor_atual ?? '', issuesText]);
         });
         const filename = type === 'maintenance' ? 'equipamentos-em-manutencao.csv' : type === 'room' ? `inventario-${(selectedCart?.nome_sala ?? 'sala').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv` : 'inventario-sgee.csv';
         await exportCsv(filename, toCsv(rows));

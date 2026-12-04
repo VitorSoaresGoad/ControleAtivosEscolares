@@ -20,6 +20,10 @@ function normalizeSearchText(value: string) {
   return value.trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
 }
 
+function compactSearchToken(value: string) {
+  return normalizeSearchText(value).replace(/[^\p{L}\p{N}]/gu, '');
+}
+
 export default function AdminQrCodesRoute() {
   const { session, loading } = useAuth();
   const [carts, setCarts] = useState<CarrinhoResumo[]>([]);
@@ -60,6 +64,7 @@ export default function AdminQrCodesRoute() {
   );
 
   const normalizedSearch = normalizeSearchText(search);
+  const compactSearch = compactSearchToken(search);
 
   const filtered = useMemo(
     () =>
@@ -67,11 +72,24 @@ export default function AdminQrCodesRoute() {
         const cartId = item.id_carrinho?.id ?? '';
         if (cartFilter !== 'todos' && cartId !== cartFilter) return false;
         if (!normalizedSearch) return true;
+        if (/^\d{1,3}$/.test(normalizedSearch)) {
+          const normalizedName = normalizeSearchText(item.nome ?? '');
+          if (normalizedName.includes(normalizedSearch)) return true;
+          const trailing = normalizedName.match(/(\d+)\s*$/);
+          if (trailing?.[1] && Number(trailing[1]) === Number(normalizedSearch)) return true;
+          return normalizeSearchText(item.numero_patrimonio ?? '') === normalizedSearch;
+        }
         const roomName = cartsById.get(cartId)?.nome_sala ?? '';
-        const text = `${item.nome ?? ''} ${item.numero_patrimonio} ${item.numero_serie ?? ''} ${roomName}`;
-        return normalizeSearchText(text).includes(normalizedSearch);
+        const text = `${item.nome ?? ''} ${item.numero_patrimonio ?? ''} ${item.numero_serie ?? ''} ${item.imei ?? ''} ${roomName}`;
+        if (normalizeSearchText(text).includes(normalizedSearch)) return true;
+        return Boolean(
+          compactSearch &&
+            (compactSearchToken(item.numero_patrimonio ?? '').includes(compactSearch) ||
+              compactSearchToken(item.numero_serie ?? '').includes(compactSearch) ||
+              compactSearchToken(item.imei ?? '').includes(compactSearch)),
+        );
       }),
-    [equipment, cartFilter, normalizedSearch, cartsById],
+    [equipment, cartFilter, normalizedSearch, compactSearch, cartsById],
   );
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -153,8 +171,10 @@ export default function AdminQrCodesRoute() {
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Buscar por nome, patrimônio, série ou sala…"
+          placeholder="Buscar por nº, patrimônio, série, IMEI ou sala…"
           placeholderTextColor="#98A2B3"
+          autoCapitalize="none"
+          autoCorrect={false}
           style={styles.searchInput}
         />
       </View>
@@ -246,8 +266,14 @@ export default function AdminQrCodesRoute() {
                     <StatusPill label={STATUS_LABEL[item.status]} tone={statusTone(item.status)} />
                   </View>
                   <Text style={styles.itemMeta}>
-                    {roomName} · Patrimônio: {item.numero_patrimonio}
-                    {item.numero_serie ? ` · Série: ${item.numero_serie}` : ''}
+                    {[
+                      roomName,
+                      item.imei?.trim() ? `IMEI: ${item.imei.trim()}` : '',
+                      item.numero_patrimonio?.trim() ? `Patrimônio: ${item.numero_patrimonio.trim()}` : '',
+                      item.numero_serie?.trim() ? `Série: ${item.numero_serie.trim()}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </Text>
                 </Pressable>
                 <Pressable

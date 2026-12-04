@@ -92,8 +92,9 @@ export function parseEquipmentLabelParts(equipment: EquipamentoComId): {
     const asInt = Number(match[2]);
     number = Number.isFinite(asInt) ? String(asInt) : match[2];
   } else {
-    const digits = equipment.numero_patrimonio.replace(/\D+/g, '');
-    number = digits ? digits.slice(-2) : (equipment.numero_patrimonio.trim().slice(-2) || '1');
+    const fallbackId = equipment.numero_patrimonio || equipment.imei || equipment.numero_serie || '';
+    const digits = fallbackId.replace(/\D+/g, '');
+    number = digits ? digits.slice(-2) : (fallbackId.trim().slice(-2) || '1');
   }
 
   return { brand, screenBrand, number };
@@ -186,6 +187,7 @@ function renderTabletStickerHtml(item: PrintableQrLabel, qrPixels: number): stri
   const qrValue = buildEquipmentQrValue(item.equipment.documentId);
   const qrSvg = buildQrSvgMarkup(qrValue, qrPixels);
   const serial = escapeHtml(item.equipment.numero_serie?.trim() ?? '');
+  const imei = escapeHtml(item.equipment.imei?.trim() ?? '');
 
   return `<div class="sticker" style="background:${palette.bg}; color:${palette.bg};">
     <div class="inner-frame tablet-frame">
@@ -204,7 +206,7 @@ function renderTabletStickerHtml(item: PrintableQrLabel, qrPixels: number): stri
           </div>
           <div class="tb-bar-row">
             <span class="tb-bar-label">IMEI:</span>
-            <div class="tb-bar-field"></div>
+            <div class="tb-bar-field">${imei}</div>
           </div>
         </div>
       </div>
@@ -225,11 +227,18 @@ function renderMiniQrHtml(item: PrintableQrLabel): string {
   const qrValue = buildEquipmentQrValue(item.equipment.documentId);
   const qrSvg = buildQrSvgMarkup(qrValue, 86);
   const badge = model === 'tablet' ? `TAB ${number}` : `${letter}-${number}`;
+  const codeLine = item.equipment.numero_patrimonio?.trim()
+    ? `Pat. ${item.equipment.numero_patrimonio}`
+    : item.equipment.imei?.trim()
+      ? `IMEI ${item.equipment.imei}`
+      : item.equipment.numero_serie?.trim()
+        ? `S/N ${item.equipment.numero_serie}`
+        : '';
 
   return `<div class="mini-card">
     <div class="mini-badge" style="background:${palette.bg};">${escapeHtml(badge)}</div>
     <div class="mini-qr">${qrSvg}</div>
-    <div class="mini-pat">Pat. ${escapeHtml(item.equipment.numero_patrimonio)}</div>
+    ${codeLine ? `<div class="mini-pat">${escapeHtml(codeLine)}</div>` : ''}
   </div>`;
 }
 
