@@ -31,7 +31,11 @@ export function QrScannerView({ paused, onScanned }: QrScannerViewProps) {
       }
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
           audio: false,
         });
         if (cancelled) {
@@ -40,6 +44,8 @@ export function QrScannerView({ paused, onScanned }: QrScannerViewProps) {
         }
         const video = videoRef.current;
         if (video) {
+          video.setAttribute('playsinline', 'true');
+          video.setAttribute('webkit-playsinline', 'true');
           video.srcObject = stream;
           await video.play().catch(() => undefined);
           setCameraReady(true);
@@ -56,17 +62,20 @@ export function QrScannerView({ paused, onScanned }: QrScannerViewProps) {
             canvasRef.current = document.createElement('canvas');
           }
           const canvas = canvasRef.current;
-          canvas.width = currentVideo.videoWidth;
-          canvas.height = currentVideo.videoHeight;
+          const scale = Math.min(1, 720 / currentVideo.videoWidth);
+          const targetW = Math.max(1, Math.round(currentVideo.videoWidth * scale));
+          const targetH = Math.max(1, Math.round(currentVideo.videoHeight * scale));
+          canvas.width = targetW;
+          canvas.height = targetH;
           const context = canvas.getContext('2d', { willReadFrequently: true });
           if (!context) return;
-          context.drawImage(currentVideo, 0, 0, canvas.width, canvas.height);
-          const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+          context.drawImage(currentVideo, 0, 0, targetW, targetH);
+          const imageData = context.getImageData(0, 0, targetW, targetH);
           const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'dontInvert' });
           if (code?.data) {
             onScannedRef.current(code.data);
           }
-        }, 220);
+        }, 200);
       } catch {
         if (!cancelled) {
           setCameraError('Nenhuma câmera ativa encontrada ou permissão negada. Você pode enviar uma imagem de QR Code ou digitar o código abaixo.');
@@ -121,6 +130,7 @@ export function QrScannerView({ paused, onScanned }: QrScannerViewProps) {
         <View style={styles.videoBox}>
           <video
             ref={videoRef}
+            autoPlay
             playsInline
             muted
             style={{ width: '100%', height: '100%', objectFit: 'cover' }}

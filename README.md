@@ -3,7 +3,7 @@
 ![Expo SDK 58](https://img.shields.io/badge/Expo_SDK_58-000020?style=flat-square&logo=expo&logoColor=white)
 ![React Native](https://img.shields.io/badge/React_Native-20232A?style=flat-square&logo=react&logoColor=61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![Firebase](https://img.shields.io/badge/Firebase_Auth_%26_Firestore-FFCA28?style=flat-square&logo=firebase&logoColor=black)
+![Firebase](https://img.shields.io/badge/Firebase_Auth,_Firestore_%26_Hosting-FFCA28?style=flat-square&logo=firebase&logoColor=black)
 ![Licença](https://img.shields.io/badge/Licen%C3%A7a-PolyForm_Noncommercial_1.0.0-2D6A43?style=flat-square)
 
 Sistema Mobile para Gestão de Equipamentos Escolares (**SGEE**), desenvolvido e implantado para a rotina real da **Escola Irene Branco da Silva**. O aplicativo substitui controles manuais em cadernos de papel por uma plataforma em tempo real para consultar carrinhos/salas, realizar empréstimos e devoluções rápidas por câmera (**QR Code**), manter memória colaborativa de avarias e auditar o inventário escolar.
@@ -22,15 +22,26 @@ Demonstração passo a passo do login institucional Microsoft, leitura contínua
 
 https://github.com/user-attachments/assets/27c65fcf-1783-42a7-bd20-0ec649489bb2
 
-## Instalar a versão de teste
+## Acesso e instalação
+
+### Android (APK nativo)
 
 O link abaixo abre a build Android mais recente. Abra-o no celular Android, baixe o APK e confirme a instalação. Se o Android solicitar, permita a instalação de aplicativos pela origem usada para abrir o arquivo.
 
 **Build preview atual — versão 1.0.0, `versionCode` 5 (canal `preview`):**
 
-[Abrir build e instalar o SGEE Mobile](https://expo.dev/accounts/vitorgoad/projects/gestao-equipamentos/builds/ebba6133-e2d7-4e0b-b058-293ba0edf1f2)
+[Abrir build e instalar o SGEE Mobile (Android)](https://expo.dev/accounts/vitorgoad/projects/gestao-equipamentos/builds/ebba6133-e2d7-4e0b-b058-293ba0edf1f2)
 
-Essa é uma build interna de teste distribuída pelo EAS e já conta com suporte a atualizações remotas automáticas (**EAS Update**). O login Microsoft exige conexão com a internet e uma conta cadastrada na lista autorizada do Firestore.
+Essa build conta com suporte a atualizações remotas automáticas (**EAS Update**), recebendo novas melhorias sem precisar reinstalar o APK.
+
+### iPhone / iPad (iOS) e Navegador (Web PWA)
+
+Usuários de iOS e computadores podem acessar o sistema diretamente pelo navegador através da versão **Web App (PWA)** hospedada no Firebase Hosting:
+
+[Acessar o SGEE Web / iOS](https://gestao-equipamentos-fatec.firebaseapp.com)
+
+- **Para instalar como aplicativo no iPhone ou iPad:** abra o link acima no **Safari**, toque em **Compartilhar** e selecione **Adicionar à Tela de Início**. O SGEE abrirá em tela cheia, com ícone próprio e acesso à câmera para leitura de QR Codes.
+- O login Microsoft exige conexão com a internet e uma conta cadastrada na lista autorizada do Firestore.
 
 ## Funcionalidades
 
@@ -38,23 +49,23 @@ Essa é uma build interna de teste distribuída pelo EAS e já conta com suporte
 - Perfis de acesso `admin` (T.I.) e `professor`.
 - Painel em tempo real com salas/carrinhos padronizados por cores (`A` Verde, `B` Amarelo, `C` Azul, `D` Vermelho e `Tablets` Roxo) e contagens de equipamentos disponíveis, em uso e em manutenção.
 - **Fila contínua de empréstimo e devolução por QR Code:** leitura seguida pela câmera sem travar a tela a cada item lido, com preenchimento opcional de quem utilizará o equipamento (ou registro automático no nome do professor) e confirmação única em lote.
-- Geração e impressão/exportação em PDF (A4) de etiquetas **QR Code** oficiais por equipamento (`sgee://equipamento/<id>`), tanto individualmente quanto em lote no painel administrativo.
+- Geração e impressão/exportação em PDF (A4) de etiquetas **QR Code** oficiais por equipamento (`sgee://equipamento/<id>`), tanto individualmente quanto em lote no painel administrativo — incluindo layout dedicado para **Tablets** (etiqueta roxa com `SERIAL` e `IMEI`).
 - Devolução em lote com rodapé fixo e opção de remover equipamentos específicos da seleção caso continuem em uso (professores devolvem apenas os próprios empréstimos; administradores gerenciam toda a sala).
 - **Memória colaborativa de avarias ativas (`avarias_ativas`):** defeitos registrados pelos professores permanecem visíveis em um selo compacto no card do equipamento mesmo após devoluções, alertando os próximos colegas sem poluir a tela até que a equipe de T.I. conclua o reparo.
-- Busca por patrimônio, equipamento e usuário; filtros rápidos por disponibilidade, uso, avarias ativas e manutenção.
-- Histórico de empréstimos preparado para alto volume diário: abas **Meus empréstimos** e **Todos da escola**, agrupamento visual por dia e por sala/professor, navegação dia a dia e consulta direta por data/período ou patrimônio.
+- **Busca inteligente nas salas e suporte a Série/IMEI:** pesquisas curtas (1 a 3 dígitos, ex.: `21`) filtram diretamente o número do equipamento sem misturar patrimônios, enquanto códigos maiores buscam por patrimônio, **número de série (`S/N`)**, **IMEI** e responsável; filtros rápidos por disponibilidade, uso, avarias ativas e manutenção.
+- **Histórico preparado para alto volume diário com leitor de QR Code:** abas **Meus empréstimos** e **Todos da escola**, botão **QR** integrado à barra de busca para bipar qualquer máquina e abrir toda a ficha de empréstimos dela na hora, agrupamento visual por dia e por sala/professor, navegação dia a dia e consulta por data/período, patrimônio, **número de série (`S/N`)** ou **IMEI**.
 - Registro e correção auditável de ocorrências no histórico (identificando quem realizou cada edição, sem permitir exclusão de registros).
-- Painel administrativo para cadastrar usuários autorizados, salas/carrinhos e equipamentos, gerar etiquetas QR, gerenciar manutenção, dar baixa em avarias consertadas, realizar devolução forçada e exportar relatórios CSV.
-- Atualizações remotas (*Over-The-Air*) via **EAS Update**, com verificação automática ao abrir o app e botão manual **Verificar atualizações** em *Meu perfil*.
+- Painel administrativo para cadastrar usuários autorizados, salas/carrinhos e equipamentos (com patrimônio opcional quando identificados por `S/N` e campo `IMEI` dedicado para tablets), gerar etiquetas QR, gerenciar manutenção, dar baixa em avarias consertadas, realizar devolução forçada e exportar relatórios CSV (com colunas de Série e IMEI).
+- Atualizações remotas (*Over-The-Air*) no Android via **EAS Update** (com verificação automática ao abrir o app e botão manual **Verificar atualizações** em *Meu perfil*) e versão multiplataforma **Web PWA** para **iOS e navegadores** via **Firebase Hosting**.
 
 ## Tecnologia e organização
 
 - Expo SDK 58, React Native e TypeScript.
 - Expo Router para navegação; as telas ficam em `src/app/`.
-- Firebase Authentication com provedor Microsoft e Cloud Firestore.
-- React Native Firebase no Android; o cliente Firebase para Web atende a versão Web.
-- `expo-camera`, `expo-print`, `qrcode` e `react-native-svg` para geração, impressão e leitura de QR Codes (com fallback `jsqr` na Web).
-- `expo-updates` e **EAS Update** para envio de atualizações remotas sem exigir nova compilação de APK.
+- Firebase Authentication (provedor Microsoft), Cloud Firestore e **Firebase Hosting** (versão Web e PWA para iOS).
+- React Native Firebase no Android; o SDK Firebase Web (com persistência local compatível com Safari/iOS) atende a versão Web/PWA.
+- `expo-camera`, `expo-print`, `qrcode` e `react-native-svg` para geração, impressão e leitura de QR Codes (com leitor `jsqr` na Web/iOS).
+- `expo-updates` e **EAS Update** para envio de atualizações remotas no Android sem exigir nova compilação de APK.
 - EAS Build para gerar APKs de teste e pacotes Android para loja.
 
 Pastas principais:
@@ -63,6 +74,8 @@ Pastas principais:
 - `src/components/`: componentes visuais compartilhados, renderização SVG de QR Code e câmera multiplataforma.
 - `src/contexts/`: sessão e estado de autenticação.
 - `src/services/`: Firebase, autorização, inventário, geração/impressão de QR Codes e relatórios.
+- `public/`: manifesto PWA (`manifest.json`), ícones de tela inicial para iOS/Web e fontes estáticas.
+- `scripts/prepare-web-pwa.mjs`: pós-processamento do pacote Web exportado pelo Expo para injetar metadados PWA do iOS e pré-carregamento de ícones.
 - `assets/`: ícones, identidade visual e imagens.
 - `plugins/`: configuração Android necessária para compatibilizar a versão do Firebase Android BoM com o toolchain do Expo SDK 58.
 
@@ -87,8 +100,8 @@ Antes de existir um administrador dentro do app, o responsável pelo projeto pre
 
 - `usuarios_autorizados`: e-mail, nome e perfil; o ID do documento é o UID do Firebase Authentication.
 - `carrinhos`: identificador, nome da sala e capacidade cadastrada.
-- `equipamentos`: carrinho de referência, patrimônio, nome/identificação, status (`disponível`, `em_uso` ou `em_manutencao`) e lista de `avarias_ativas` pendentes de reparo.
-- `historico`: equipamento de referência, professor, aluno/responsável pelo uso, horários de retirada/devolução e ocorrência histórica imutável.
+- `equipamentos`: carrinho de referência, patrimônio (opcional quando identificado por série/IMEI), número de série (`numero_serie`), IMEI (`imei`, em tablets), nome/identificação, status (`disponível`, `em_uso` ou `em_manutencao`) e lista de `avarias_ativas` pendentes de reparo.
+- `historico`: equipamento de referência, patrimônio, número de série (`numero_serie`), IMEI (`imei`), professor, aluno/responsável pelo uso, horários de retirada/devolução e ocorrência histórica imutável.
 
 Os equipamentos usam `DocumentReference` para apontar ao carrinho e guardam o ID do registro de histórico aberto durante um empréstimo. Registros históricos antigos sem esse ID podem ser exibidos, mas não podem ser encerrados automaticamente pelo app.
 
@@ -124,9 +137,9 @@ As variáveis com prefixo `EXPO_PUBLIC_` são incorporadas ao cliente e não dev
 
 ### Regras e índices Firestore
 
-O repositório está associado ao projeto Firebase `gestao-equipamentos-fatec`. `firebase.json` aponta para `firestore.rules` e `firestore.indexes.json`.
+O repositório está associado ao projeto Firebase `gestao-equipamentos-fatec`. `firebase.json` configura o Firebase Hosting (`dist`), `firestore.rules` e `firestore.indexes.json`.
 
-**Regras publicadas em 29 de novembro de 2026:** o Firestore exige autenticação Microsoft e um documento correspondente em `usuarios_autorizados/{uid}`, com e-mail correspondente e perfil `admin` ou `professor`. Usuários autorizados podem consultar o inventário e o histórico compartilhado da escola, mas professores só podem registrar, corrigir ou devolver empréstimos vinculados ao próprio e-mail; administradores gerenciam inventário e usuários. O app não pode apagar registros do histórico. A publicação das regras entra em vigor no servidor sem exigir uma nova build.
+**Regras atualizadas e publicadas em dezembro de 2026:** o Firestore exige autenticação Microsoft e um documento correspondente em `usuarios_autorizados/{uid}`, com e-mail correspondente e perfil `admin` ou `professor`. Usuários autorizados podem consultar o inventário e o histórico compartilhado da escola, mas professores só podem registrar, corrigir ou devolver empréstimos vinculados ao próprio e-mail (incluindo o acúmulo colaborativo de `avarias_ativas` e a gravação opcional de `numero_serie` e `imei` no histórico); administradores gerenciam inventário, baixas de manutenção e usuários. O app não pode apagar registros do histórico. A publicação das regras entra em vigor no servidor sem exigir uma nova build.
 
 O arquivo `firestore.rules` é a cópia versionada das regras ativas. Para publicar futuras alterações usando a Firebase CLI:
 
@@ -184,6 +197,16 @@ npm run ota:production -- --message "Descrição da atualização"
 
 Novas builds completas só são necessárias quando houver adição/remoção de bibliotecas nativas ou mudanças na configuração nativa (`app.json`, permissões ou ícones).
 
+## Publicar atualizações da versão Web / iOS (PWA)
+
+Para exportar o pacote estático da versão Web, injetar os metadados de instalação PWA para iOS (`apple-touch-icon`, `manifest.json` e fonte de ícones) e publicar no **Firebase Hosting**:
+
+```bash
+npx expo export --platform web
+node scripts/prepare-web-pwa.mjs
+npx -y firebase-tools@latest deploy --only hosting
+```
+
 ## Gerar novas builds Android
 
 Entre na conta Expo que possui o projeto e solicite uma build:
@@ -203,10 +226,9 @@ A build de produção é apenas o pacote; a publicação na loja é uma etapa se
 
 ## Situação do projeto
 
-- Android: login Microsoft confirmado em aparelho; a build acima inclui o ícone SGEE.
-- Web: usa o cliente Firebase Web e requer as variáveis do `.env`.
-- iOS: ainda requer registrar a aplicação iOS no Firebase e fornecer `GoogleService-Info.plist`.
-- Produção: falta encerrar os testes, revisar/publicar as regras Firestore restritivas e decidir a distribuição do app.
+- **Em operação real:** implantado na rotina da **E.E. Prof.ª Irene Branco da Silva**, com regras de segurança restritivas ativas no Firestore.
+- **Android:** APK distribuído via EAS Build com login Microsoft nativo, ícone SGEE e atualizações remotas automáticas via **EAS Update**.
+- **iOS (iPhone/iPad) e Web:** disponível gratuitamente como **PWA** no Firebase Hosting (`https://gestao-equipamentos-fatec.firebaseapp.com`), com instalação na Tela de Início pelo Safari, login Microsoft e leitura de QR Code pela câmera (uma compilação nativa `.ipa` permanece opcional para o futuro caso haja conta Apple Developer e `GoogleService-Info.plist`).
 
 ## Autor e Licença
 

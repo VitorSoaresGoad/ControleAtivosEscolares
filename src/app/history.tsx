@@ -18,8 +18,9 @@ import {
 } from '../services/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import { Button, Card, Field, Header, Screen, SheetModal, StatusPill } from '../components/UI';
+import { QrScannerView } from '../components/QrScannerView';
 import { db } from '../services/firebase';
-import { editOccurrence, subscribeToAllEquipment } from '../services/inventory';
+import { editOccurrence, findEquipmentByQr, subscribeToAllEquipment } from '../services/inventory';
 import { exportCsv, toCsv } from '../services/reports';
 import type { EquipamentoComId, RegistroHistorico } from '../types/domain';
 import { colors } from '../theme';
@@ -211,6 +212,13 @@ export default function HistoryRoute() {
   const [occurrenceText, setOccurrenceText] = useState('');
   const [savingOccurrence, setSavingOccurrence] = useState(false);
 
+  const [qrModalVisible, setQrModalVisible] = useState(false);
+  const [scanningQr, setScanningQr] = useState(false);
+  const [qrScanError, setQrScanError] = useState('');
+  const [scannedDevice, setScannedDevice] = useState<{ equipment: EquipamentoComId; roomName: string } | null>(null);
+  const [otherTeachersDeviceLoans, setOtherTeachersDeviceLoans] = useState(0);
+  const qrBusyRef = useRef(false);
+
   const activeRange = useMemo((): { start: Date; end: Date } | null => {
     const now = new Date();
     if (dateMode === 'recent') return null;
@@ -249,6 +257,38 @@ export default function HistoryRoute() {
       setError('');
 
       try {
+        if (scannedDevice) {
+          // Consulta direta por id_equipamento (usa índice automático de campo único e traz todo o histórico do aparelho)
+          const equipRef = doc(db, 'equipamentos', scannedDevice.equipment.documentId);
+          const snapshot = await getDocs(
+            query(collection(db, 'historico'), where('id_equipamento', '==', equipRef)),
+          );
+          if (reqId !== requestIdRef.current) return;
+          const allDeviceItems = snapshot.docs.map(docSnap => ({ ...docSnap.data(), documentId: docSnap.id } as HistoryItem));
+          const rangeFiltered = activeRange
+            ? allDeviceItems.filter(item => {
+                const ms = item.data_hora_retirada?.toMillis?.() ?? 0;
+                return ms >= activeRange.start.getTime() && ms <= activeRange.end.getTime();
+              })
+            : allDeviceItems;
+
+          const userEmailLower = (session.profile.email ?? '').toLowerCase();
+          const mineItems = rangeFiltered.filter(item => item.email_professor?.toLowerCase() === userEmailLower);
+          setOtherTeachersDeviceLoans(Math.max(0, rangeFiltered.length - mineItems.length));
+
+          const scoped = scope === 'mine' ? mineItems : rangeFiltered;
+          const sorted = mergeUniqueRecords([], scoped);
+          setCollapsedDays({});
+          setExpandedSubgroups({});
+          setSubgroupLimits({});
+          setRecords(sorted);
+          cursorRef.current = null;
+          hasMoreRef.current = false;
+          setHasMore(false);
+          return;
+        }
+
+        setOtherTeachersDeviceLoans(0);
         const baseConstraints = buildBaseConstraints();
 
         if (activeRange) {
@@ -313,7 +353,7 @@ export default function HistoryRoute() {
         }
       }
     },
-    [session, dateMode, activeRange, buildBaseConstraints],
+    [session, dateMode, activeRange, buildBaseConstraints, scannedDevice, scope],
   );
 
   useEffect(() => {
@@ -554,17 +594,48 @@ export default function HistoryRoute() {
     return groups;
   }, [filtered]);
 
+  async function handleQrScanned(rawValue: string) {
+    const trimmed = rawValue.trim();
+    if (!trimmed || qrBusyRef.current) return;
+    qrBusyRef.current = true;
+    setScanningQr(true);
+    setQrScanError('');
+    try {
+      const found = await findEquipmentByQr(trimmed);
+      setQrModalVisible(false);
+      setDateMode('recent');
+      setRoomFilter('todas');
+      setStatusFilter('all');
+      setSearch('');
+      setScannedDevice(found);
+    } catch (reason) {
+      setQrScanError(
+        reason instanceof Error ? reason.message : 'Não foi possível identificar este QR Code.',
+      );
+    } finally {
+      setScanningQr(false);
+      setTimeout(() => {
+        qrBusyRef.current = false;
+      }, 1200);
+    }
+  }
+
   async function exportHistory() {
     setExporting(true);
     try {
-      const baseConstraints = buildBaseConstraints();
-      const exportQuery = query(collection(db, 'historico'), ...baseConstraints, orderBy('data_hora_retirada', 'desc'));
-      const snapshot = await getDocs(exportQuery);
+      let docsData: HistoryItem[];
+      if (scannedDevice) {
+        docsData = filtered;
+      } else {
+        const baseConstraints = buildBaseConstraints();
+        const exportQuery = query(collection(db, 'historico'), ...baseConstraints, orderBy('data_hora_retirada', 'desc'));
+        const snapshot = await getDocs(exportQuery);
+        docsData = snapshot.docs.map(item => ({ ...item.data(), documentId: item.id } as HistoryItem));
+      }
       const rows: unknown[][] = [
         ['Data retirada', 'Data devolução', 'Sala', 'Equipamento', 'Patrimônio', 'Número de série', 'IMEI', 'Professor', 'E-mail do professor', 'Em uso por', 'Ocorrência'],
       ];
-      for (const item of snapshot.docs) {
-        const data = item.data();
+      for (const data of docsData) {
         const eq = data.id_equipamento?.id ? equipmentById.get(data.id_equipamento.id) : undefined;
         rows.push([
           data.data_hora_retirada?.toDate?.().toLocaleString('pt-BR') ?? '',
@@ -580,7 +651,10 @@ export default function HistoryRoute() {
           data.ocorrencia ?? '',
         ]);
       }
-      await exportCsv('historico-sgee.csv', toCsv(rows));
+      const filename = scannedDevice
+        ? `historico-${(scannedDevice.equipment.nome || scannedDevice.equipment.numero_patrimonio || 'equipamento').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`
+        : 'historico-sgee.csv';
+      await exportCsv(filename, toCsv(rows));
     } catch (reason) {
       Alert.alert('Exportação não concluída', reason instanceof Error ? reason.message : 'Tente novamente.');
     } finally {
@@ -629,7 +703,8 @@ export default function HistoryRoute() {
     dateMode === 'yesterday' ||
     (dateMode === 'custom' && appliedRange !== null && toDayKey(appliedRange.start) === toDayKey(appliedRange.end));
 
-  const autoExpandSubgroups = Boolean(normalizedSearch) || statusFilter !== 'all' || filtered.length <= 12;
+  const autoExpandSubgroups =
+    Boolean(normalizedSearch) || Boolean(scannedDevice) || statusFilter !== 'all' || filtered.length <= 12;
 
   return (
     <Screen>
@@ -765,7 +840,7 @@ export default function HistoryRoute() {
         </Card>
       ) : null}
 
-      {/* Busca textual + filtros rápidos */}
+      {/* Busca textual + Leitor de QR Code + filtros rápidos */}
       <View style={styles.search}>
         <Ionicons name="search" size={17} color={colors.muted} />
         <TextInput
@@ -778,11 +853,71 @@ export default function HistoryRoute() {
           style={styles.searchInput}
         />
         {search ? (
-          <Pressable onPress={() => setSearch('')} accessibilityLabel="Limpar busca">
+          <Pressable onPress={() => setSearch('')} hitSlop={8} accessibilityLabel="Limpar busca">
             <Ionicons name="close-circle" size={18} color={colors.muted} />
           </Pressable>
         ) : null}
+        <Pressable
+          onPress={() => {
+            setQrScanError('');
+            qrBusyRef.current = false;
+            setQrModalVisible(true);
+          }}
+          style={styles.qrSearchBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Ler QR Code do equipamento para consultar seu histórico"
+        >
+          <Ionicons name="qr-code-outline" size={16} color={colors.blue} />
+          <Text style={styles.qrSearchBtnText}>QR</Text>
+        </Pressable>
       </View>
+
+      {scannedDevice ? (
+        <Card style={styles.scannedBanner}>
+          <View style={styles.scannedBannerTop}>
+            <View style={styles.scannedBannerIcon}>
+              <Ionicons name="qr-code" size={18} color={colors.blue} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.scannedBannerTitle}>
+                {scannedDevice.equipment.nome?.trim() || 'Equipamento filtrado por QR Code'}
+              </Text>
+              <Text style={styles.scannedBannerMeta}>
+                {[
+                  scannedDevice.roomName || '',
+                  scannedDevice.equipment.imei?.trim() ? `IMEI ${scannedDevice.equipment.imei.trim()}` : '',
+                  scannedDevice.equipment.numero_patrimonio?.trim() ? `Pat. ${scannedDevice.equipment.numero_patrimonio.trim()}` : '',
+                  scannedDevice.equipment.numero_serie?.trim() ? `S/N ${scannedDevice.equipment.numero_serie.trim()}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'Exibindo ficha completa deste aparelho'}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setScannedDevice(null)}
+              style={styles.clearScannedBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Limpar filtro por QR Code"
+            >
+              <Ionicons name="close-circle" size={16} color={colors.blue} />
+              <Text style={styles.clearScannedText}>Limpar</Text>
+            </Pressable>
+          </View>
+          {scope === 'mine' && otherTeachersDeviceLoans > 0 ? (
+            <Pressable
+              onPress={() => setScopeOverride('all')}
+              style={styles.scannedScopeLink}
+              accessibilityRole="button"
+            >
+              <Ionicons name="people-outline" size={15} color={colors.blue} />
+              <Text style={styles.scannedScopeLinkText}>
+                Ver também {otherTeachersDeviceLoans}{' '}
+                {otherTeachersDeviceLoans === 1 ? 'empréstimo de outros professores' : 'empréstimos de outros professores'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </Card>
+      ) : null}
 
       <View style={styles.subFiltersRow}>
         {([
@@ -861,7 +996,8 @@ export default function HistoryRoute() {
         </Card>
       ) : (
         dayGroups.map((dayGroup, dayIndex) => {
-          const isDayCollapsed = collapsedDays[dayGroup.dayKey] ?? (dayIndex > 1 && !normalizedSearch && !activeRange);
+          const isDayCollapsed =
+            collapsedDays[dayGroup.dayKey] ?? (dayIndex > 1 && !normalizedSearch && !scannedDevice && !activeRange);
           return (
             <View key={dayGroup.dayKey} style={styles.daySection}>
               <Pressable
@@ -992,6 +1128,45 @@ export default function HistoryRoute() {
           onPress={() => void fetchRecords(false)}
         />
       ) : null}
+
+      <SheetModal
+        visible={qrModalVisible}
+        title="Consultar histórico por QR Code"
+        onClose={() => {
+          if (!scanningQr) {
+            setQrModalVisible(false);
+            setQrScanError('');
+          }
+        }}
+        footer={
+          <Button
+            title="Fechar câmera"
+            variant="secondary"
+            disabled={scanningQr}
+            onPress={() => {
+              setQrModalVisible(false);
+              setQrScanError('');
+            }}
+          />
+        }
+      >
+        <Text style={styles.muted}>
+          Aponte a câmera para a etiqueta do notebook ou tablet para ver todos os empréstimos registrados deste aparelho.
+        </Text>
+        {qrModalVisible ? (
+          <QrScannerView
+            paused={!qrModalVisible || scanningQr}
+            onScanned={value => void handleQrScanned(value)}
+          />
+        ) : null}
+        {scanningQr ? (
+          <View style={styles.qrLookingRow}>
+            <ActivityIndicator size="small" color={colors.blue} />
+            <Text style={styles.muted}>Localizando equipamento…</Text>
+          </View>
+        ) : null}
+        {qrScanError ? <Text style={styles.error}>{qrScanError}</Text> : null}
+      </SheetModal>
 
       <SheetModal
         visible={occurrenceTarget !== null}
@@ -1175,12 +1350,72 @@ const styles = StyleSheet.create({
     minHeight: 46,
     borderRadius: 12,
     backgroundColor: '#E9EDF2',
-    paddingHorizontal: 13,
+    paddingLeft: 13,
+    paddingRight: 7,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
+    gap: 8,
   },
   searchInput: { flex: 1, color: colors.ink, fontSize: 13 },
+  qrSearchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: '#D0D5DD',
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  qrSearchBtnText: { color: colors.blue, fontSize: 12, fontWeight: '800' },
+  scannedBanner: {
+    padding: 12,
+    backgroundColor: colors.blueSoft,
+    borderColor: '#D9E5FF',
+    gap: 9,
+  },
+  scannedBannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  scannedBannerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scannedBannerTitle: { color: colors.ink, fontSize: 13, fontWeight: '800' },
+  scannedBannerMeta: { color: colors.muted, fontSize: 11 },
+  clearScannedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.white,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 99,
+  },
+  clearScannedText: { color: colors.blue, fontSize: 11, fontWeight: '800' },
+  scannedScopeLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#D9E5FF',
+  },
+  scannedScopeLinkText: { color: colors.blue, fontSize: 12, fontWeight: '700' },
+  qrLookingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 4,
+  },
   subFiltersRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   smallPill: {
     backgroundColor: colors.white,

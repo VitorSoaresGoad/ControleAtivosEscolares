@@ -1,0 +1,25 @@
+{
+  "name": "SGEE Mobile — Gestão de Equipamentos",
+  "short_name": "SGEE Mobile",
+  "description": "Sistema Mobile para Gestão de Equipamentos Escolares — Escola Irene Branco da Silva",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFFFF",
+  "theme_color": "#F3F5F8",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

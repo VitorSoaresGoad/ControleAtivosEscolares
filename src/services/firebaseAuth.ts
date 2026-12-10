@@ -1,8 +1,14 @@
-import { browserPopupRedirectResolver, browserSessionPersistence, initializeAuth } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  indexedDBLocalPersistence,
+  initializeAuth,
+} from 'firebase/auth';
 import { app } from './firebaseApp';
 
-// Keep web sessions scoped to the current browser tab/session.
+// Mantém a sessão ativa no PWA do iPhone mesmo quando o iOS suspende o app em segundo plano.
 export const auth = initializeAuth(app, {
-  persistence: browserSessionPersistence,
+  persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
   popupRedirectResolver: browserPopupRedirectResolver,
 });
