@@ -50,6 +50,7 @@ const structuredData = JSON.stringify(
 );
 
 const pwaAndSeoHeadTags = `
+    <meta name="google-site-verification" content="j_asu316-DdH2qJ9spJ3jbIvb0mifsfIkdEwOWpxUQg" />
     <meta name="description" content="${pageDescription}" />
     <meta name="author" content="Vitor Luiz Soares da Silva" />
     <meta name="keywords" content="SGEE, SGEE Mobile, Sistema de Gestão de Equipamentos Escolares, Gestão Escolar, Controle de Equipamentos Escolares, QR Code Escolar, Escola Irene Branco da Silva, Vitor Luiz Soares da Silva" />
