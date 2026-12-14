@@ -1,7 +1,7 @@
 {
-  "name": "SGEE Mobile — Gestão de Equipamentos",
+  "name": "SGEE — Sistema de Gestão de Equipamentos Escolares",
   "short_name": "SGEE Mobile",
-  "description": "Sistema Mobile para Gestão de Equipamentos Escolares — Escola Irene Branco da Silva",
+  "description": "Sistema Mobile e Web para Gestão de Equipamentos Escolares da E.E. Prof.ª Irene Branco da Silva — Desenvolvido por Vitor Luiz Soares da Silva",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

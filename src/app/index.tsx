@@ -2,7 +2,6 @@ import React from 'react';
 import { ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Redirect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import BrasaoSP from '../../assets/brasao-sp.svg';
 import { useAuth } from '../contexts/AuthContext';
 import { signInWithMicrosoft } from '../services/auth';
 import { colors } from '../theme';
@@ -50,7 +49,7 @@ export default function LoginRoute() {
       contentContainerStyle={[styles.loginContent, showWebSplitLayout && styles.loginContentWide]}
       showsVerticalScrollIndicator={false}
     >
-      <View style={styles.brandRow}><Image source={require('../../assets/SGEE-removebg-preview.webp')} style={styles.logo} resizeMode="contain" /><View style={styles.brandCopy}><Text style={styles.brand}>SGEE Mobile</Text><Text style={styles.brandCaption}>Gestão escolar de equipamentos</Text></View></View>
+      <View style={styles.brandRow}><Image source={require('../../assets/SGEE-removebg-preview.webp')} style={styles.logo} resizeMode="contain" /><View style={styles.brandCopy}><Text style={styles.brand}>SGEE Mobile</Text><Text style={styles.brandCaption}>Sistema de Gestão de Equipamentos Escolares</Text></View></View>
       <View style={styles.welcome}><Text style={styles.greeting}>Olá, novamente!</Text><Text style={styles.subGreeting}>Empréstimos organizados. Aula pronta para começar.</Text></View>
       <Pressable accessibilityRole="button" onPress={login} style={({ pressed }) => [styles.loginButton, pressed && { opacity: 0.82 }]}>
         <View style={styles.loginCopy}><Text style={styles.loginTitle}>Acesso Microsoft</Text><Text style={styles.loginSubtitle}>Use uma conta Microsoft autorizada</Text></View><Ionicons name="arrow-forward-circle-outline" size={34} color={colors.ink} />
@@ -67,7 +66,12 @@ export default function LoginRoute() {
           </View>
         </View>
       ) : null}
-      <View style={styles.footer}><BrasaoSP width={60} height={48} /><Text style={styles.footerText}>Governo do Estado de São Paulo</Text></View>
+      <View style={styles.footer}>
+        <Text style={styles.footerSchool}>E.E. Prof.ª Irene Branco da Silva</Text>
+        <Text style={styles.footerAuthor}>
+          Desenvolvido por <Text style={styles.footerAuthorStrong}>Vitor Luiz Soares da Silva</Text>
+        </Text>
+      </View>
     </ScrollView>
     {showWebSplitLayout && <View style={styles.side}><View style={styles.sideIcon}><Ionicons name="laptop-outline" size={44} color={colors.blue} /></View><Text style={styles.sideTitle}>Tecnologia pronta para a aula.</Text><Text style={styles.sideText}>Consulte carrinhos, registre empréstimos e acompanhe cada equipamento em tempo real.</Text></View>}
   </View>;
@@ -82,7 +86,7 @@ const styles = StyleSheet.create({
   loginButton: { marginTop: 28, borderWidth: 1, borderColor: colors.line, borderRadius: 16, paddingHorizontal: 20, paddingVertical: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#F9FAFC' }, loginCopy: { flex: 1, gap: 5 }, loginTitle: { fontWeight: '800', fontSize: 16, color: colors.ink }, loginSubtitle: { color: colors.blue, fontSize: 12 },
   help: { borderLeftWidth: 3, borderLeftColor: colors.blue, paddingLeft: 13, marginTop: 24 }, helpTitle: { color: colors.ink, fontWeight: '700', fontSize: 13, marginBottom: 4 }, helpText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
   iosTip: { flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 18, padding: 14, borderRadius: 14, backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: '#D9E5FF' }, iosTipTitle: { color: colors.ink, fontWeight: '800', fontSize: 13 }, iosTipText: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 2 },
-  footer: { alignItems: 'center', gap: 4, marginTop: 42 }, crest: { width: 60, height: 48 }, footerText: { color: colors.muted, fontSize: 10, textTransform: 'uppercase' },
+  footer: { alignItems: 'center', gap: 5, marginTop: 40, paddingTop: 18, borderTopWidth: 1, borderTopColor: colors.line }, footerSchool: { color: colors.ink, fontWeight: '700', fontSize: 12, letterSpacing: 0.2 }, footerAuthor: { color: colors.muted, fontSize: 12 }, footerAuthorStrong: { color: colors.blue, fontWeight: '700' },
   side: { flex: 1, minWidth: 0, backgroundColor: '#F4F7FC', justifyContent: 'center', alignItems: 'center', padding: 56, gap: 18 }, sideIcon: { width: 90, height: 90, borderRadius: 28, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.white }, sideTitle: { width: '100%', maxWidth: 390, textAlign: 'center', color: colors.ink, fontSize: 31, fontWeight: '900' }, sideText: { width: '100%', maxWidth: 400, textAlign: 'center', color: colors.muted, fontSize: 16, lineHeight: 24 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white },
 });
