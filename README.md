@@ -1,5 +1,6 @@
 # SGEE Mobile
 
+![CI](https://github.com/VitorSoaresGoad/ControleAtivosEscolares/actions/workflows/ci.yml/badge.svg)
 ![Expo SDK 58](https://img.shields.io/badge/Expo_SDK_58-000020?style=flat-square&logo=expo&logoColor=white)
 ![React Native](https://img.shields.io/badge/React_Native-20232A?style=flat-square&logo=react&logoColor=61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
@@ -152,6 +153,12 @@ Confirme o projeto selecionado (`gestao-equipamentos-fatec`) e revise as regras 
 ### Devolução em lote
 
 As regras validam cada notebook junto com seu registro de histórico. Para respeitar o limite de acessos entre documentos do Firestore, o app envia as devoluções em grupos internos de até 8 notebooks. O botão continua processando todos os empréstimos selecionados, inclusive mais de 40, em várias gravações sequenciais. Se a conexão falhar no meio, os grupos já concluídos permanecem devolvidos e o restante pode ser tentado novamente. Builds Android anteriores a essa alteração precisam ser atualizadas para incluir o processamento em grupos.
+
+## Decisões de arquitetura e escalabilidade
+
+- **Sincronização em tempo real vs. contadores agregados (`subscribeToCarts`):** Para o porte de uma unidade escolar (~150 a 600 equipamentos), o painel mantém um listener em tempo real sobre `equipamentos` para calcular instantaneamente os totais por sala. Essa decisão preserva o princípio do menor privilégio nas *Security Rules* (evitando conceder permissão de escrita na coleção `carrinhos` ao perfil `professor`), elimina risco de dessincronização de contadores e evita contenção de escrita em devoluções simultâneas, operando com folga dentro da cota gratuita do Firestore. Em eventual expansão multi-escolar (milhares de ativos por rede/diretoria), o caminho evolutivo previsto é manter `carrinhos` somente-leitura para professores e atualizar contadores agregados no servidor via *Cloud Functions triggers* (`onDocumentWritten`).
+- **Particionamento de operações em lote (`<= 8` itens por batch):** Como cada devolução confere nas *Security Rules* tanto o equipamento quanto o registro aberto em `historico`, o fatiamento automático em sub-lotes sequenciais respeita o teto de leituras cruzadas (`get()`) por transação do Firestore e oferece tolerância a falhas parciais em redes móveis instáveis de sala de aula.
+- **Segurança em camadas (identificadores públicos vs. regras de servidor):** Chaves cliente do Firebase (`google-services.json` e variáveis `EXPO_PUBLIC_*`) são públicas por arquitetura da plataforma; a proteção real dos dados é imposta no servidor via autenticação Microsoft SSO, conferência estrita em `usuarios_autorizados/{uid}` e `firestore.rules` (com histórico `append-only` sem permissão de exclusão), complementada pela restrição de domínios Web e pacote/SHA-1 Android nas credenciais do Google Cloud Console.
 
 ## Desenvolvimento local
 
