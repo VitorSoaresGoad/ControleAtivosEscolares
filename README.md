@@ -23,6 +23,12 @@ Demonstração passo a passo do login institucional Microsoft, leitura contínua
 
 https://github.com/user-attachments/assets/27c65fcf-1783-42a7-bd20-0ec649489bb2
 
+### Principais telas do aplicativo
+
+| Painel de Salas ao Vivo | Fila Contínua por QR Code | Memória de Avarias Ativas | Devolução da Turma em Lote |
+| :---: | :---: | :---: | :---: |
+| <img src="./assets/screenshots/01-painel-salas.png" alt="Painel de Salas e Carrinhos" width="210" /> | <img src="./assets/screenshots/02-fila-qrcode.png" alt="Fila de Empréstimo por QR Code" width="210" /> | <img src="./assets/screenshots/03-memoria-avarias.png" alt="Memória Colaborativa de Avarias" width="210" /> | <img src="./assets/screenshots/04-devolucao-lote.png" alt="Devolução em Lote" width="210" /> |
+
 ## Acesso e instalação
 
 ### Android (APK nativo)
