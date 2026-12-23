@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   quality:
-    name: Typecheck & Lint
+    name: Typecheck, Lint & Testes
     runs-on: ubuntu-latest
     steps:
       - name: Checkout do repositório
@@ -27,8 +27,23 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            tests/package-lock.json
 
-      - name: Instalar dependências
+      - name: Configurar Java 21 (Firebase Firestore Emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Cache do binário do Firestore Emulator
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ runner.os }}-v1
+
+      - name: Instalar dependências do aplicativo
         run: npm ci
 
       - name: Verificar tipagem (TypeScript)
@@ -36,6 +51,15 @@ jobs:
 
       - name: Verificar lint (ESLint / Expo)
         run: npm run lint
+
+      - name: Instalar dependências da suíte de testes
+        run: npm --prefix tests ci
+
+      - name: Verificar tipagem dos testes
+        run: npm --prefix tests run typecheck
+
+      - name: Executar testes unitários e de Security Rules (Firestore Emulator)
+        run: npx -y firebase-tools@latest emulators:exec --only firestore --project demo-sgee-rules-test "npm --prefix tests test"
 
   release:
     name: Publicar GitHub Release

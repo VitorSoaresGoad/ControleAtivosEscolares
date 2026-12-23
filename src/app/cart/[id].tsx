@@ -26,6 +26,12 @@ import {
   subscribeToCartEquipment,
 } from '../../services/inventory';
 import {
+  compactSearchToken,
+  formatEquipmentCodes,
+  matchesEquipmentSearch,
+  normalizeSearchText,
+} from '../../services/equipmentSearch';
+import {
   printQrLabels,
   resolveCartLabelConfig,
   shareQrLabelsPdf,
@@ -37,46 +43,6 @@ import { STATUS_LABEL } from '../../types/domain';
 import { colors } from '../../theme';
 
 type Filter = 'todos' | 'disponível' | 'em_uso' | 'com_avaria' | 'em_manutencao';
-
-function normalizeSearchText(value: string) {
-  return value.trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
-}
-
-function compactSearchToken(value: string) {
-  return normalizeSearchText(value).replace(/[^\p{L}\p{N}]/gu, '');
-}
-
-function matchesEquipmentSearch(item: EquipamentoComId, normalizedQuery: string, compactQuery: string): boolean {
-  // Números curtos (1 a 3 dígitos, ex.: "5", "05", "21") filtram apenas pelo número/nome do equipamento,
-  // evitando trazer vários aparelhos cujo patrimônio ou série contenha "21" no meio.
-  if (/^\d{1,3}$/.test(normalizedQuery)) {
-    const normalizedName = normalizeSearchText(item.nome ?? '');
-    if (normalizedName.includes(normalizedQuery)) return true;
-    const trailingDigits = normalizedName.match(/(\d+)\s*$/);
-    if (trailingDigits?.[1] && Number(trailingDigits[1]) === Number(normalizedQuery)) return true;
-    return normalizeSearchText(item.numero_patrimonio ?? '') === normalizedQuery;
-  }
-
-  const haystack = normalizeSearchText(
-    `${item.nome ?? ''} ${item.numero_patrimonio ?? ''} ${item.numero_serie ?? ''} ${item.imei ?? ''} ${item.aluno_atual ?? ''} ${item.nome_professor_atual ?? ''}`,
-  );
-  if (haystack.includes(normalizedQuery)) return true;
-  if (!compactQuery) return false;
-  return (
-    compactSearchToken(item.numero_patrimonio ?? '').includes(compactQuery) ||
-    compactSearchToken(item.numero_serie ?? '').includes(compactQuery) ||
-    compactSearchToken(item.imei ?? '').includes(compactQuery) ||
-    compactSearchToken(item.nome ?? '').includes(compactQuery)
-  );
-}
-
-function formatEquipmentCodes(item: EquipamentoComId): string {
-  const parts: string[] = [];
-  if (item.imei?.trim()) parts.push(`IMEI: ${item.imei.trim()}`);
-  if (item.numero_patrimonio?.trim()) parts.push(`Patrimônio: ${item.numero_patrimonio.trim()}`);
-  if (item.numero_serie?.trim()) parts.push(`Série: ${item.numero_serie.trim()}`);
-  return parts.length > 0 ? parts.join('  ·  ') : 'Sem série / patrimônio informado';
-}
 
 function formatIssueDate(iso: string): string {
   if (!iso) return '';

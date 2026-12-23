@@ -1,0 +1,26 @@
+{
+  "name": "sgee-tests",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:unit": "jest --config jest.config.cjs qr.test.ts equipmentSearch.test.ts",
+    "test:rules": "jest --config jest.config.cjs --runInBand firestore.rules.test.ts",
+    "test": "jest --config jest.config.cjs --runInBand"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@jest/globals": "^29.7.0",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.6",
+    "firebase": "^13.1.0",
+    "jest": "^29.7.0",
+    "qrcode": "^1.5.4",
+    "ts-jest": "^29.4.0",
+    "typescript": "~6.0.3"
+  },
+  "dependencies": {
+    "gestao-equipamentos": "file:.."
+  }
+}

@@ -74,7 +74,8 @@ Pastas principais:
 - `src/app/`: login, painel, sala/carrinho, leitor de QR (`scanner.tsx`), gerador de etiquetas QR (`qr-codes.tsx`), histórico, gestão e relatórios.
 - `src/components/`: componentes visuais compartilhados, renderização SVG de QR Code e câmera multiplataforma.
 - `src/contexts/`: sessão e estado de autenticação.
-- `src/services/`: Firebase, autorização, inventário, geração/impressão de QR Codes e relatórios.
+- `src/services/`: Firebase, autorização, inventário, busca inteligente (`equipmentSearch.ts`), geração/impressão de QR Codes e relatórios.
+- `tests/`: suíte isolada de testes automatizados com **Jest** (testes unitários de QR Code e busca inteligente) e **`@firebase/rules-unit-testing`** (testes de segurança das *Firestore Security Rules* no Firebase Emulator).
 - `public/`: manifesto PWA (`manifest.json`), ícones de tela inicial para iOS/Web e fontes estáticas.
 - `scripts/prepare-web-pwa.mjs`: pós-processamento do pacote Web exportado pelo Expo para injetar metadados PWA do iOS e pré-carregamento de ícones.
 - `assets/`: ícones, identidade visual e imagens.
@@ -186,6 +187,21 @@ Verificações do projeto:
 npm run lint
 npm run typecheck
 npx expo-doctor
+```
+
+## Testes automatizados
+
+A suíte fica isolada em `tests/` (preservando o *fingerprint* nativo de atualizações OTA do Android) e é executada automaticamente no GitHub Actions a cada `push` ou `pull_request`:
+
+- **Testes unitários (`tests/qr.test.ts` e `tests/equipmentSearch.test.ts`):** validam geração/leitura de payloads `sgee://equipamento/<id>`, URLs Web, JSON legado, renderização SVG e as regras da busca inteligente (`1–3` dígitos vs. patrimônio, número de série `S/N`, `IMEI` e responsável).
+- **Testes de regras do Firestore (`tests/firestore.rules.test.ts`):** sobem o **Firebase Firestore Emulator** real e testam bloqueio de acessos anônimos/não-Microsoft, whitelist `usuarios_autorizados`, isolamento entre professores, atomicidade de empréstimo/devolução, preservação obrigatória de `avarias_ativas` e imutabilidade da trilha de auditoria (`historico`).
+
+Para instalar e rodar localmente (os testes do emulador exigem Java JDK 11+ instalado):
+
+```bash
+npm --prefix tests ci
+npm --prefix tests run test:unit
+npx -y firebase-tools@latest emulators:exec --only firestore --project demo-sgee-rules-test "npm --prefix tests test"
 ```
 
 ## Enviar atualizações remotas (sem gerar nova build)
