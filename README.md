@@ -196,7 +196,7 @@ A suíte fica isolada em `tests/` (preservando o *fingerprint* nativo de atualiz
 - **Testes unitários (`tests/qr.test.ts` e `tests/equipmentSearch.test.ts`):** validam geração/leitura de payloads `sgee://equipamento/<id>`, URLs Web, JSON legado, renderização SVG e as regras da busca inteligente (`1–3` dígitos vs. patrimônio, número de série `S/N`, `IMEI` e responsável).
 - **Testes de regras do Firestore (`tests/firestore.rules.test.ts`):** sobem o **Firebase Firestore Emulator** real e testam bloqueio de acessos anônimos/não-Microsoft, whitelist `usuarios_autorizados`, isolamento entre professores, atomicidade de empréstimo/devolução, preservação obrigatória de `avarias_ativas` e imutabilidade da trilha de auditoria (`historico`).
 
-Para instalar e rodar localmente (os testes do emulador exigem Java JDK 11+ instalado):
+Para instalar e rodar localmente (os testes do emulador exigem Java JDK 25+ instalado):
 
 ```bash
 npm --prefix tests ci

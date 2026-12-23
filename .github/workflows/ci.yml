@@ -22,20 +22,20 @@ jobs:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Node.js 22
+      - name: Configurar Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
           cache-dependency-path: |
             package-lock.json
             tests/package-lock.json
 
-      - name: Configurar Java 21 (Firebase Firestore Emulator)
+      - name: Configurar Java 25 (Firebase Firestore Emulator)
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
-          java-version: "21"
+          java-version: "25"
 
       - name: Cache do binário do Firestore Emulator
         uses: actions/cache@v4
